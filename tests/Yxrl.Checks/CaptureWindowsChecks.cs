@@ -24,9 +24,9 @@ internal static class CaptureWindowsChecks
     private static extern int DwmFlush();
     [DllImport("user32")]
     private static extern nint SetThreadDpiAwarenessContext(nint context);
-    private static CaptureOptions Global(string start = "", string clipboard = "", string restorePin = "") => new()
+    private static CaptureOptions Global(string start = "", string clipboard = "", string restorePin = "", string pauseRecord = "") => new()
     {
-        Shortcuts = new ShotShortcuts(Start: start, Clipboard: clipboard, RestorePin: restorePin)
+        Shortcuts = new ShotShortcuts(Start: start, Clipboard: clipboard, RestorePin: restorePin, PauseRecord: pauseRecord)
     };
     private static void Check(bool ok, string message)
     {
@@ -87,7 +87,7 @@ internal static class CaptureWindowsChecks
             }
 
             keys.Apply(new CaptureOptions { Enabled = false }, true);
-            probe.Apply(Global(a, b), true);
+            probe.Apply(Global(a, b, pauseRecord: free), true);
         }
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown, Resources = CalendarResources() };
@@ -346,6 +346,7 @@ internal static class CaptureWindowsChecks
             player!.Play();
         }
         Pump(550);
+        Check(!All<ComboBox>(controls).Single(c => AutomationProperties.GetName(c) == "模式").IsVisible, "开始录制后参数卡应自动收起");
         Click(controls, "暂停");
         Check(frame.State == RecordingFrameState.Paused, "暂停后录制范围框未切换为暂停状态");
         Color(Brushes.Blue);
@@ -484,20 +485,35 @@ internal static class CaptureWindowsChecks
         Check(frame.State == RecordingFrameState.Scrolling && frame.Opacity == 1.0, "UI 用例：长截图选框状态不符");
         frame.UpdateState(RecordingFrameState.Ready);
 
-        // 验证录屏控制条新增选项默认状态及显示联动
+        // 验证录屏控制条新增选项默认状态、摄像头旋转、极速模式联动与实时标注栏
         Check(All<CheckBox>(recWin).Single(c => Equals(c.Content, "硬件加速")).IsChecked == false, "UI 用例：硬件加速默认应关闭");
+        Check(All<CheckBox>(recWin).Single(c => Equals(c.Content, "录制中隐藏控制条")).IsChecked == true, "UI 用例：录制中隐藏控制条默认应开启");
+        Check(All<CheckBox>(recWin).Single(c => Equals(c.Content, "同时记录字符键（A-Z / 0-9）")).IsChecked == false, "UI 用例：字符键采集默认应关闭");
         var camToggle = All<CheckBox>(recWin).Single(c => Equals(c.Content, "摄像头"));
         ((IToggleProvider)UIElementAutomationPeer.CreatePeerForElement(camToggle)!.GetPattern(PatternInterface.Toggle)!).Toggle();
         Pump(40);
         Check(All<CheckBox>(recWin).Single(c => Equals(c.Content, "镜像")).IsChecked == true, "UI 用例：摄像头镜像默认应开启");
         var camSizeCombo = All<ComboBox>(recWin).Single(c => AutomationProperties.GetName(c) == "摄像头大小");
         Check(camSizeCombo.Items.Count == 3 && camSizeCombo.SelectedIndex == 1, "UI 用例：摄像头大小预设应默认中号");
+        var rotateBtn = All<Button>(recWin).Single(b => AutomationProperties.GetName(b) == "摄像头旋转");
+        foreach (string expectedRot in new[] { "旋转 90°", "旋转 180°", "旋转 270°", "旋转 0°" })
+        {
+            ((IInvokeProvider)UIElementAutomationPeer.CreatePeerForElement(rotateBtn)!.GetPattern(PatternInterface.Invoke)!).Invoke();
+            Pump(20);
+            Check(Equals(rotateBtn.Content, expectedRot), $"UI 用例：摄像头旋转循环预期 {expectedRot}，实际 {rotateBtn.Content}");
+        }
+        var mouseCueBox = All<CheckBox>(recWin).Single(c => Equals(c.Content, "鼠标点击和滚轮"));
+        var keyCueBox = All<CheckBox>(recWin).Single(c => Equals(c.Content, "显示快捷键"));
         All<ComboBox>(recWin).Single(c => AutomationProperties.GetName(c) == "模式").SelectedIndex = 1;
         Pump(40);
         Check(All<ComboBox>(recWin).Single(c => AutomationProperties.GetName(c) == "快速录制画质").SelectedIndex == 1, "UI 用例：快速画质应默认标准");
         Check(All<CheckBox>(recWin).Single(c => Equals(c.Content, "直接存至视频目录")).IsChecked == false, "UI 用例：直接存至视频目录默认应关闭");
+        Check(!mouseCueBox.IsEnabled && mouseCueBox.IsChecked == false && !keyCueBox.IsEnabled && keyCueBox.IsChecked == false,
+            "UI 用例：极速模式应自动禁用并取消勾选鼠标和快捷键动画");
+        All<ComboBox>(recWin).Single(c => AutomationProperties.GetName(c) == "模式").SelectedIndex = 0;
+        Pump(40);
 
-        // 验证边录边标透明批注层（允许进入录制画面 + 穿透/绘制切换 + 撤销/清空）
+        // 验证边录边标透明批注层（允许进入录制画面 + 穿透/绘制切换 + 6工具/重做/快捷键/Esc退出）
         var ann = new RecordingAnnotationOverlay(area);
         ann.Show();
         Pump(60);
@@ -509,20 +525,26 @@ internal static class CaptureWindowsChecks
         Pump(40);
         Check(ann.IsDrawing && !ann.PassThrough && (Native.GetStyle(annHwnd, -20) & Native.WsExTransparent) == 0,
             "UI 用例：开启边录边标绘制后应取消穿透");
-        ann.CurrentTool = LiveAnnotationTool.Rectangle;
+        Check(ann.HandleDrawingKey(Key.D4, ModifierKeys.None) && ann.CurrentTool == LiveAnnotationTool.Ellipse, "UI 用例：按键 4 应切换到椭圆工具");
+        ann.LineScale = 1.5;
         ann.BeginStroke(new System.Windows.Point(40, 40));
         ann.MoveStroke(new System.Windows.Point(160, 120));
         ann.EndStroke();
+        Check(ann.HandleDrawingKey(Key.D5, ModifierKeys.None) && ann.CurrentTool == LiveAnnotationTool.Highlight, "UI 用例：按键 5 应切换到荧光笔工具");
+        ann.BeginStroke(new System.Windows.Point(50, 90));
+        ann.MoveStroke(new System.Windows.Point(180, 90));
+        ann.EndStroke();
         ann.CurrentTool = LiveAnnotationTool.Number;
         ann.BeginStroke(new System.Windows.Point(200, 100));
+        ann.MoveStroke(new System.Windows.Point(240, 130));
         ann.EndStroke();
         Pump(30);
-        Check(ann.MarkCount == 2 && ann.HasMarks, "UI 用例：边录边标绘制计数异常");
-        ann.Undo();
-        Check(ann.MarkCount == 1, "UI 用例：边录边标撤销异常");
-        ann.Clear();
-        Check(ann.MarkCount == 0 && !ann.HasMarks, "UI 用例：边录边标清空异常");
-        ann.SetDrawingMode(false);
+        Check(ann.MarkCount == 3 && ann.HasMarks, "UI 用例：边录边标绘制计数异常");
+        Check(ann.HandleDrawingKey(Key.Z, ModifierKeys.Control) && ann.MarkCount == 2 && ann.CanRedo, "UI 用例：边录边标 Ctrl+Z 撤销异常");
+        Check(ann.HandleDrawingKey(Key.Y, ModifierKeys.Control) && ann.MarkCount == 3 && !ann.CanRedo, "UI 用例：边录边标 Ctrl+Y 重做异常");
+        Check(ann.HandleDrawingKey(Key.Z, ModifierKeys.Control | ModifierKeys.Shift) && ann.MarkCount == 0 && !ann.HasMarks,
+            "UI 用例：边录边标 Ctrl+Shift+Z 清空异常");
+        Check(ann.HandleDrawingKey(Key.Escape, ModifierKeys.None) && ann.PassThrough, "UI 用例：按 Esc 应切回鼠标穿透");
         Pump(30);
         Check((Native.GetStyle(annHwnd, -20) & Native.WsExTransparent) != 0, "UI 用例：退出绘制后未恢复鼠标穿透");
         ann.CloseSafely();
@@ -533,6 +555,62 @@ internal static class CaptureWindowsChecks
         Pump(50);
         Check(!app.Windows.OfType<RecordingRegionFrame>().Any() && !app.Windows.OfType<RecordingAnnotationOverlay>().Any(),
             "UI 用例：控制窗退出后录制范围框或批注层未关闭");
+
+        // 验证长截图控制窗离屏控件、选项默认绑定、绿色预览指示框及轴向切换按钮文案
+        var scrollWin = new ScrollWindow(new(120, 120, 320, 260), _ => { },
+            new LongShotPreferences(AutoCropOnReverse: true, RespondShortcuts: false), onOcr: _ => { });
+        scrollWin.Show();
+        Pump(60);
+        Check(All<CheckBox>(scrollWin).Single(c => Equals(c.Content, "回滚自动裁剪")).IsChecked == true &&
+            All<CheckBox>(scrollWin).Single(c => Equals(c.Content, "响应快捷键")).IsChecked == false,
+            "UI 用例：长截图未正确应用偏好开关");
+        Check(All<Button>(scrollWin).Any(b => Equals(b.Content, "裁顶")) &&
+            All<Button>(scrollWin).Any(b => Equals(b.Content, "裁底")) &&
+            All<Button>(scrollWin).Any(b => Equals(b.Content, "快存")) &&
+            All<Button>(scrollWin).Any(b => Equals(b.Content, "识别")),
+            "UI 用例：长截图缺少裁顶/裁底/快存/识别按钮");
+        Check(All<Border>(scrollWin).Any(b => b.BorderBrush is SolidColorBrush scb && scb.Color == Color.FromRgb(22, 163, 74)),
+            "UI 用例：长截图缺少绿色实时视野框");
+        var axisCombo = Child<ComboBox>(scrollWin)!;
+        axisCombo.SelectedIndex = 1;
+        Pump(30);
+        Check(All<Button>(scrollWin).Any(b => Equals(b.Content, "裁左")) &&
+            All<Button>(scrollWin).Any(b => Equals(b.Content, "裁右")),
+            "UI 用例：切换横向滚动后裁顶/裁底应更新为裁左/裁右");
+        scrollWin.Close();
+        Pump(40);
+
+        // 验证录屏回放窗离屏控件、输出摘要、GIF/WebP 自动循环及键鼠/进度细粒度选项
+        string previewDir = Path.Combine(directory, "preview-ui");
+        Directory.CreateDirectory(previewDir);
+        string sampleMp4 = Path.Combine(previewDir, "sample.mp4");
+        using (var media = new MediaFoundation())
+        using (var writer = new Mp4Writer(sampleMp4, 128, 96, 16))
+        {
+            var px = new byte[128 * 96 * 4];
+            for (int f = 0; f < 8; f++)
+                writer.Frame(px, f * TimeSpan.TicksPerSecond / 16, TimeSpan.TicksPerSecond / 16);
+            writer.Complete();
+        }
+        var sampleClip = new RecordedClip(sampleMp4, 128, 96, 16, TimeSpan.FromMilliseconds(500), false,
+            Cues: [new(0, CueKind.Left, 24, 24), new(0, CueKind.Shortcut, 0, 0, "Ctrl+T")]);
+        var previewWin = new RecordingPreview(sampleClip, () => { },
+            new RecordingPreferences(CloseAfterExport: true, SimplifyMouseAnimation: false, CaptureCharKeys: true));
+        previewWin.Show();
+        Pump(60);
+        Check(All<TextBlock>(previewWin).Any(t => t.Text.StartsWith("输出 128 × 96", StringComparison.Ordinal)),
+            "UI 用例：录屏回放缺少输出分辨率与时长摘要");
+        Check(All<CheckBox>(previewWin).Single(c => Equals(c.Content, "导出后关闭")).IsChecked == true &&
+            All<CheckBox>(previewWin).Single(c => Equals(c.Content, "防叠圈")).IsChecked == false &&
+            All<CheckBox>(previewWin).Single(c => Equals(c.Content, "字符键")).IsChecked == true,
+            "UI 用例：录屏回放未继承偏好设置");
+        var loopBox = All<CheckBox>(previewWin).Single(c => Equals(c.Content, "循环预览"));
+        Check(loopBox.IsChecked == false, "UI 用例：MP4 回放循环预览默认应关闭");
+        All<ComboBox>(previewWin).Single(c => AutomationProperties.GetName(c) == "导出格式").SelectedIndex = 1;
+        Pump(30);
+        Check(loopBox.IsChecked == true, "UI 用例：切换为 GIF 时应自动开启循环预览");
+        previewWin.Shutdown(preserveRecording: false);
+        Pump(30);
     }
 
     private static RecordingWindow PrepareRecording(CaptureTools tools, PixelPoint current)
@@ -703,6 +781,13 @@ internal static class CaptureWindowsChecks
             Choose("截图与翻译设置");
             var page = Child<CaptureSettingsPage>(settings)!;
             Check(page.IsVisible, "设置未定位到截图页");
+            Check(All<TextBlock>(page).Any(t => t.Text == "录屏与长截图") &&
+                All<Button>(page).Any(b => Equals(b.Content, "测试硬件加速")) &&
+                All<Button>(page).Any(b => AutomationProperties.GetName(b) == "暂停/继续录制快捷键"),
+                "截图设置页缺少暂停录制全局热键行或录屏与长截图分组");
+            All<CheckBox>(page).Single(c => Equals(c.Content, "默认开启硬件加速")).IsChecked = true;
+            All<CheckBox>(page).Single(c => Equals(c.Content, "长截图回滚自动裁剪")).IsChecked = true;
+            All<CheckBox>(page).Single(c => Equals(c.Content, "长截图响应单键快捷键")).IsChecked = false;
             var stop = All<Button>(page).Single(b => AutomationProperties.GetName(b) == "停用提取文字");
             stop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             All<CheckBox>(page).Single(c => Equals(c.Content, "启用截图工具")).IsChecked = false;
@@ -710,7 +795,10 @@ internal static class CaptureWindowsChecks
             Pump();
             var reopened = new SettingsStore(store.DirectoryPath);
             reopened.Load();
-            Check(!reopened.Current.Capture.Enabled && reopened.Current.Capture.Shortcuts.Ocr == "", "设置未保存停用的快捷键或总开关");
+            Check(!reopened.Current.Capture.Enabled && reopened.Current.Capture.Shortcuts.Ocr == "" &&
+                reopened.Current.Capture.Recording.HardwareAcceleration &&
+                reopened.Current.Capture.LongShot == new LongShotPreferences(true, false),
+                "设置未保存停用的快捷键、总开关或录屏与长截图偏好");
             entry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(entry.ContextMenu.Items.OfType<MenuItem>().All(i => i.IsEnabled == (i.Tag is null)), "总开关与月历菜单不一致");
             Console.WriteLine("通过：月历截图菜单、手动翻译入口、设置定位与停用后的文件读回。");

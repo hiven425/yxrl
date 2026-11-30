@@ -4,6 +4,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using Yxrl.Desktop;
 
 namespace Yxrl.Capture;
 
@@ -82,12 +83,16 @@ internal sealed class CuePreview(int width, int height, CueTimeline timeline) : 
 {
     private long time;
     private bool mouse, keys;
+    private PixelRect crop = new(0, 0, width, height);
+    private CueStyleOptions style = new();
 
-    public void Set(long position, bool showMouse, bool showKeys)
+    public void Set(long position, bool showMouse, bool showKeys, PixelRect? cropRect = null, CueStyleOptions? styleOptions = null)
     {
         time = position;
         mouse = showMouse;
         keys = showKeys;
+        crop = cropRect ?? new PixelRect(0, 0, width, height);
+        style = styleOptions ?? new CueStyleOptions();
         InvalidateVisual();
     }
 
@@ -96,35 +101,81 @@ internal sealed class CuePreview(int width, int height, CueTimeline timeline) : 
         double scale = Math.Min(ActualWidth / width, ActualHeight / height);
         if (scale <= 0) return;
         double x0 = (ActualWidth - width * scale) / 2, y0 = (ActualHeight - height * scale) / 2;
-        double unit = CueTimeline.Units(height) * scale;
         var font = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        FormattedText Text(string value, Brush brush) => new(value, CultureInfo.CurrentUICulture,
-            FlowDirection.LeftToRight, font, 18 * unit, brush, dpi);
-        foreach (var (cue, age) in timeline.Visible(time, mouse, keys))
+
+        // 1. Mouse ripples clipped to the cropped region (matching export)
+        double mouseUnit = CueTimeline.Units(height) * Math.Clamp(style.MouseSize, 0.5, 2.0) * scale;
+        var cropView = new Rect(x0 + crop.Left * scale, y0 + crop.Top * scale, crop.Width * scale, crop.Height * scale);
+        dc.PushClip(new RectangleGeometry(cropView));
+        try
         {
-            if (cue.Kind == CueKind.Shortcut && cue.Label is { } label)
-            {
-                byte opacity = (byte)(224 * Math.Min(1, (1 - age) * 5));
-                var text = Text(label, new SolidColorBrush(Color.FromArgb(opacity, 255, 255, 255)));
-                double left = (ActualWidth - text.Width) / 2, top = y0 + height * scale - 37 * unit;
-                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(opacity, 16, 28, 44)), null,
-                    new Rect(left - 9 * unit, top, text.Width + 18 * unit, 27 * unit), 5 * unit, 5 * unit);
-                dc.DrawText(text, new(left, top + (27 * unit - text.Height) / 2));
-            }
-            else if (cue.Kind != CueKind.Shortcut)
+            FormattedText MouseText(string value, Brush brush) => new(value, CultureInfo.CurrentUICulture,
+                FlowDirection.LeftToRight, font, 18 * mouseUnit, brush, dpi);
+            foreach (var (cue, age) in timeline.VisibleMouse(time, mouse, style))
             {
                 var point = new Point(x0 + cue.X * scale, y0 + cue.Y * scale);
-                var (radius, opacity) = CueTimeline.Ring(age, unit);
+                var (radius, opacity) = CueTimeline.Ring(age, mouseUnit);
                 var rgba = CueTimeline.Color(cue.Kind, opacity);
                 var brush = new SolidColorBrush(Color.FromArgb(rgba.Alpha, rgba.Red, rgba.Green, rgba.Blue));
-                dc.DrawEllipse(null, new Pen(brush, 3 * unit), point, radius, radius);
+                brush.Freeze();
+                var pen = new Pen(brush, 3 * mouseUnit);
+                pen.Freeze();
+                dc.DrawEllipse(null, pen, point, radius, radius);
                 if (CueTimeline.Wheel(cue.Kind) is { } mark)
                 {
-                    var text = Text(mark, brush);
+                    var text = MouseText(mark, brush);
                     dc.DrawText(text, new(point.X - text.Width / 2, point.Y - text.Height / 2));
                 }
             }
+        }
+        finally
+        {
+            dc.Pop();
+        }
+
+        // 2. Multi-capsule key HUD centered inside the cropped output rect (never clipped off)
+        var shownKeys = timeline.VisibleKeys(time, keys, style);
+        if (shownKeys.Count == 0 || crop.Width < 16 || crop.Height < 16)
+            return;
+
+        double keyUnit = CueTimeline.Units(crop.Height) * Math.Clamp(style.KeySize, 0.5, 2.0) * scale;
+        double padX = 9 * keyUnit, gap = 6 * keyUnit, pillH = 27 * keyUnit;
+        byte bgR = (byte)((style.KeyBgRgb >> 16) & 0xFF);
+        byte bgG = (byte)((style.KeyBgRgb >> 8) & 0xFF);
+        byte bgB = (byte)(style.KeyBgRgb & 0xFF);
+
+        var items = new List<(FormattedText Text, double Age, double Width)>(shownKeys.Count);
+        foreach (var (label, age) in shownKeys)
+        {
+            byte opacity = (byte)(224 * Math.Min(1, (1 - age) * 5));
+            var fg = new SolidColorBrush(Color.FromArgb(opacity, 255, 255, 255));
+            fg.Freeze();
+            var formatted = new FormattedText(label, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                font, 18 * keyUnit, fg, dpi);
+            items.Add((formatted, age, formatted.Width + 2 * padX));
+        }
+
+        double maxW = Math.Max(40 * keyUnit, cropView.Width - 12 * keyUnit);
+        int first = items.Count - 1;
+        double totalW = items[first].Width;
+        while (first > 0 && totalW + gap + items[first - 1].Width <= maxW)
+        {
+            first--;
+            totalW += gap + items[first].Width;
+        }
+
+        double x = Math.Max(cropView.Left + 4 * keyUnit, cropView.Left + (cropView.Width - totalW) / 2);
+        double y = Math.Max(cropView.Top + 4 * keyUnit, cropView.Bottom - 37 * keyUnit);
+        for (int i = first; i < items.Count; i++)
+        {
+            var (text, age, pillW) = items[i];
+            byte opacity = (byte)(224 * Math.Min(1, (1 - age) * 5));
+            var bg = new SolidColorBrush(Color.FromArgb(opacity, bgR, bgG, bgB));
+            bg.Freeze();
+            dc.DrawRoundedRectangle(bg, null, new Rect(x, y, pillW, pillH), 5 * keyUnit, 5 * keyUnit);
+            dc.DrawText(text, new Point(x + padX, y + (pillH - text.Height) / 2));
+            x += pillW + gap;
         }
     }
 }

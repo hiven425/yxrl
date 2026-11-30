@@ -6,13 +6,14 @@ namespace Yxrl.Capture;
 
 internal sealed record RecordingOptions(int Fps, bool Cursor, bool SystemAudio, bool Microphone,
     bool MouseCues = false, bool KeyCues = false, CameraOptions? Camera = null, string? MicrophoneDevice = null,
-    RecordingQuality Quality = RecordingQuality.Standard, bool HardwareAcceleration = false)
+    RecordingQuality Quality = RecordingQuality.Standard, bool HardwareAcceleration = false, bool CaptureCharKeys = false)
 {
     public bool HasAudio => SystemAudio || Microphone;
 }
 
 internal sealed record RecordedClip(string Path, int Width, int Height, int Fps, TimeSpan Duration, bool HasAudio,
-    RecordingTracks? Tracks = null, RecordingSession? Session = null, InputCue[]? Cues = null);
+    RecordingTracks? Tracks = null, RecordingSession? Session = null, InputCue[]? Cues = null,
+    RecordingQuality SourceQuality = RecordingQuality.Standard);
 
 internal sealed class RegionRecording
 {

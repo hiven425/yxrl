@@ -15,7 +15,8 @@ internal static class RecordingAssembler
         var header = session.Header;
         long duration = parts.Sum(part => part.Duration);
         var clip = new RecordedClip(session.Video, header.Area.Width, header.Area.Height, header.Fps,
-            TimeSpan.FromTicks(duration), false, Session: session, Cues: parts.SelectMany(part => part.Cues).OrderBy(cue => cue.Time).ToArray());
+            TimeSpan.FromTicks(duration), false, Session: session, Cues: parts.SelectMany(part => part.Cues).OrderBy(cue => cue.Time).ToArray(),
+            SourceQuality: header.Quality);
         using var media = new MediaFoundation();
         if (parts.Length == 1)
             CopyVideo(session.PartFile(0), clip.Path);

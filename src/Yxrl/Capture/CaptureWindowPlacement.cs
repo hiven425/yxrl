@@ -6,7 +6,7 @@ namespace Yxrl.Capture;
 
 internal static class CaptureWindowPlacement
 {
-    public static bool Place(Window window, PixelRect area)
+    public static bool Place(Window window, PixelRect area, bool excludeFromCapture = true)
     {
         nint hwnd = new WindowInteropHelper(window).Handle;
         var work = DesktopFrame.WorkAreaAt(area.Center);
@@ -15,7 +15,7 @@ internal static class CaptureWindowPlacement
         double scale = Math.Max(1, Native.GetDpiForWindow(hwnd) / 96.0);
         int width = (int)Math.Ceiling(window.ActualWidth * scale), height = (int)Math.Ceiling(window.ActualHeight * scale);
         int Clamp(int value, int low, int high) => Math.Clamp(value, low, Math.Max(low, high));
-        bool exclude = Native.ExcludeFromCapture(hwnd);
+        bool exclude = Native.SetCaptureExcluded(hwnd, excludeFromCapture);
         var positions = new[]
         {
             new PixelPoint(area.Left, area.Bottom + 10), new PixelPoint(area.Left, area.Top - height - 10),
@@ -29,6 +29,6 @@ internal static class CaptureWindowPlacement
             return Native.SetWindowPos(hwnd, Native.Topmost, x, y, 0, 0, Native.NoSize | Native.NoActivate);
         }
         return Native.SetWindowPos(hwnd, Native.Topmost, Math.Max(work.Left, work.Right - width), Math.Max(work.Top, work.Bottom - height),
-            0, 0, Native.NoSize | Native.NoActivate) && exclude;
+            0, 0, Native.NoSize | Native.NoActivate) && (!excludeFromCapture || exclude);
     }
 }

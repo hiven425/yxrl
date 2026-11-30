@@ -13,6 +13,7 @@ const CapturePreview = (function createPreview() {
     document: "Shift+E",
     table: "Shift+Q",
     formula: "Shift+F",
+    pauseRecord: "",
   };
   const labels = {
     start: "开始截图",
@@ -26,6 +27,7 @@ const CapturePreview = (function createPreview() {
     document: "文档识别",
     table: "图片转表格",
     formula: "公式识别",
+    pauseRecord: "暂停/继续录制",
   };
   const names = {
     rect: "矩形",
@@ -92,6 +94,7 @@ const CapturePreview = (function createPreview() {
     model,
     language,
     apiStatus,
+    recPrefs,
     clipboard,
     editor,
     recording,
@@ -123,6 +126,21 @@ const CapturePreview = (function createPreview() {
     model = "";
     language = "简体中文";
     apiStatus = { tone: "muted", text: "空配置下也可使用截图、贴图和离线识别" };
+    recPrefs = {
+      hw: false,
+      closeAfter: false,
+      hideToolbar: true,
+      simplifyMouse: true,
+      keyHistory: 5,
+      keySeconds: 2,
+      maxCharMerge: 5,
+      captureChars: false,
+      quickFolder: "",
+      overwriteQuick: false,
+      autoCropReverse: false,
+      scrollShortcuts: true,
+      hwStatus: { tone: "muted", text: "点击右上按钮校验设备硬件加速支持" },
+    };
     installed.clear();
     clipboard = null;
     recording = null;
@@ -135,16 +153,39 @@ const CapturePreview = (function createPreview() {
   function settings() {
     const rows = Object.entries(keys)
       .map(([id, key]) => {
-        const isGlobal = ["start", "clipboard", "restorePin"].includes(id);
+        const isGlobal = ["start", "clipboard", "restorePin", "pauseRecord"].includes(id);
         const rec = recording === id;
         return `<div class="shot-setting-row"><span class="shot-setting-title">${labels[id]}<em class="shot-scope" data-global="${isGlobal}">${isGlobal ? "全局" : "工具内"}</em></span><div class="shot-row-controls">${button("record-" + id, labels[id] + "快捷键", rec ? "请按快捷键…" : e(key || "未设置"), "shot-btn shot-keycap" + (rec ? " is-recording" : ""))}${button("clear-" + id, "停用" + labels[id], "停用", "shot-btn secondary")}</div></div>`;
       })
       .join("");
+    const countOpts = (n, sel) => Array.from({ length: n }, (_, i) => i + 1).map(v => `<option value="${v}"${v === sel ? " selected" : ""}>${v}</option>`).join("");
+    const mergeOpts = [1, 2, 3, 5, 8, 10, 15, 20, 30, 50].map(v => `<option value="${v}"${v === recPrefs.maxCharMerge ? " selected" : ""}>${v}</option>`).join("");
     return settingsFrame(
       "截图与翻译",
       "captureSettings",
       `<section class="option-group"><div class="option-row"><span class="option-label shot-enable-label"><strong>启用截图工具</strong><small class="shot-status">开启后可通过全局快捷键（Ctrl+1 截图、Ctrl+2 贴图、Ctrl+3 恢复）与月历入口呼出</small></span><label class="shot-switch-wrap"><input id="shot-enabled" type="checkbox" class="shot-switch-input" ${enabled ? "checked" : ""} aria-label="启用截图工具"><span class="shot-switch-track" aria-hidden="true"><i></i></span></label></div><div class="shot-ocr-banner"><i aria-hidden="true"></i><span>已内置 PP-OCRv5 离线文字识别模型，无需网络或 API 即可直接提取与校对中英文。</span></div></section>
        <section class="option-group shot-shortcuts-group" data-enabled="${enabled}"><div class="shot-group-head"><div><h3>快捷键</h3><small class="shot-status">点击按键帽后按下新组合键，按 Esc 取消录入</small></div>${button("restore", "恢复默认快捷键", "恢复默认快捷键", "shot-btn secondary")}</div>${rows}</section>
+       <section class="option-group"><div class="shot-group-head"><div><h3>录屏与长截图</h3><small class="shot-status">配置录屏编码、键鼠提示、快速保存目录与长截图默认行为</small></div>${button("test-hw", "测试硬件加速", "测试硬件加速", "shot-btn secondary")}</div>
+         <div class="shot-rec-pref-grid">
+           <label class="shot-inline-opt"><input id="rec-pref-hw" type="checkbox" ${recPrefs.hw ? "checked" : ""}>默认开启硬件加速</label>
+           <label class="shot-inline-opt"><input id="rec-pref-closeafter" type="checkbox" ${recPrefs.closeAfter ? "checked" : ""}>导出后关闭回放窗口</label>
+           <label class="shot-inline-opt"><input id="rec-pref-hidetoolbar" type="checkbox" ${recPrefs.hideToolbar ? "checked" : ""}>录制时控制条免入画</label>
+           <label class="shot-inline-opt"><input id="rec-pref-simplifymouse" type="checkbox" ${recPrefs.simplifyMouse ? "checked" : ""}>简化连续鼠标波纹</label>
+           <label class="shot-inline-opt"><input id="rec-pref-capturechars" type="checkbox" ${recPrefs.captureChars ? "checked" : ""}>采集普通字符键</label>
+           <label class="shot-inline-opt"><input id="rec-pref-autocrop" type="checkbox" ${recPrefs.autoCropReverse ? "checked" : ""}>长截图回滚自动裁剪</label>
+           <label class="shot-inline-opt"><input id="rec-pref-scrollkeys" type="checkbox" ${recPrefs.scrollShortcuts ? "checked" : ""}>长截图响应单键快捷键</label>
+         </div>
+         <div class="shot-rec-pref-nums">
+           <label class="field">按键历史条数<select id="rec-pref-keyhistory">${countOpts(10, recPrefs.keyHistory)}</select></label>
+           <label class="field">按键显示秒数<select id="rec-pref-keyseconds">${countOpts(10, recPrefs.keySeconds)}</select></label>
+           <label class="field">连续字符合并<select id="rec-pref-maxmerge">${mergeOpts}</select></label>
+         </div>
+         <div class="shot-api-grid">
+           <label class="field span-2">快速保存目录<input id="rec-pref-quickfolder" placeholder="留空默认保存至系统 视频\\YXRL 目录" value="${e(recPrefs.quickFolder)}"></label>
+           <label class="field">同名冲突处理<select id="rec-pref-overwrite"><option value="0"${recPrefs.overwriteQuick ? "" : " selected"}>添加数字后缀</option><option value="1"${recPrefs.overwriteQuick ? " selected" : ""}>覆盖同名文件</option></select></label>
+         </div>
+         <div class="shot-api-test-row"><span class="shot-api-status" data-tone="${recPrefs.hwStatus.tone}">${e(recPrefs.hwStatus.text)}</span></div>
+       </section>
        <section class="option-group"><div class="shot-group-head"><div><h3>翻译服务（可选）</h3><small class="shot-status">兼容 OpenAI Chat Completions 接口，密钥保存在 Windows 凭据管理器。</small></div><div class="shot-preset-chips">${button("preset-ollama", "填充 Ollama 本机默认参数", "Ollama 本机", "shot-btn secondary shot-preset-chip")}${button("preset-openai", "填充 OpenAI 官方模板", "OpenAI", "shot-btn secondary shot-preset-chip")}</div></div><div class="shot-api-grid"><label class="field span-2">API 基础地址<input id="shot-url" placeholder="http://localhost:11434/v1" value="${e(endpoint)}"></label><label class="field">模型名<input id="shot-model" placeholder="qwen2.5:7b" value="${e(model)}"></label><label class="field">默认目标语言<input id="shot-default-lang" list="shot-default-lang-options" placeholder="简体中文" value="${e(language)}"><datalist id="shot-default-lang-options">${languageOptions}</datalist></label><label class="field span-2">API 密钥（可选）<input type="password" autocomplete="off" placeholder="原型使用演示样例，桌面版存本机凭据" disabled></label></div><div class="shot-api-test-row">${button("test-api", "测试连接", "测试连接", "shot-btn secondary")}<span class="shot-api-status" data-tone="${apiStatus.tone}">${e(apiStatus.text)}</span></div></section>`,
     );
   }
@@ -1349,7 +1390,7 @@ const CapturePreview = (function createPreview() {
     view.setAttribute("aria-label", "屏幕录制演示");
     const sizePill = areaRect ? `<span class="shot-count-pill">${Math.round(areaRect.w)} × ${Math.round(areaRect.h)} px</span>` : "";
     view.innerHTML = `<header><div class="shot-col-title"><b>屏幕录制</b>${sizePill}</div>${button("video-close", "关闭录屏", glyphs.close, "shot-btn shot-tool-icon")}</header>
-      <div class="shot-video-image"><img alt="录制区域"><svg class="shot-video-annotations" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg><div class="shot-crop-box" hidden><i></i><i></i><i></i><i></i></div><span class="shot-video-position" hidden></span><kbd class="shot-video-key" hidden>Ctrl+T</kbd><span class="shot-video-camera" hidden>摄像头示例</span><span class="shot-progress-pill" hidden>00:00</span><div class="shot-progress-bar" hidden><i></i></div></div>
+      <div class="shot-video-image"><img alt="录制区域"><svg class="shot-video-annotations" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg><div class="shot-crop-box" hidden><i></i><i></i><i></i><i></i></div><span class="shot-video-position" hidden></span><div class="shot-video-keys" hidden><kbd class="shot-video-key">Ctrl+T</kbd></div><span class="shot-video-camera" hidden>摄像头示例</span><span class="shot-progress-pill" hidden>00:00</span><div class="shot-progress-bar" hidden><i></i></div></div>
       <div class="shot-rec-card shot-video-options">
         <div class="shot-rec-params">
           <label class="field">帧率<select id="shot-fps">${[5, 16, 24, 30, 60].map(value => `<option ${value === 24 ? "selected" : ""}>${value}</option>`).join("")}</select></label>
@@ -1363,25 +1404,34 @@ const CapturePreview = (function createPreview() {
           <label class="shot-inline-opt"><input type="checkbox" id="shot-video-mouse">鼠标点击和滚轮</label>
           <label class="shot-inline-opt"><input type="checkbox" id="shot-video-keys">显示快捷键</label>
           <label class="shot-inline-opt"><input type="checkbox" id="shot-video-camera">摄像头</label>
-          <label class="shot-inline-opt"><input type="checkbox" id="shot-video-hw">硬件加速</label>
+          <label class="shot-inline-opt"><input type="checkbox" id="shot-video-hw" ${recPrefs.hw ? "checked" : ""}>硬件加速</label>
+          <label class="shot-inline-opt"><input type="checkbox" id="shot-video-hidetoolbar" ${recPrefs.hideToolbar ? "checked" : ""}>录制中隐藏控制条</label>
         </div>
         <label class="shot-rec-sub shot-microphone-field" hidden>麦克风设备 <select aria-label="麦克风设备"><option>Windows 默认麦克风</option><option>内置麦克风阵列（示例）</option></select></label>
+        <div class="shot-rec-sub shot-key-fields" hidden>
+          <label class="shot-inline-opt"><input type="checkbox" id="shot-video-chars" ${recPrefs.captureChars ? "checked" : ""}>同时记录字符键（A-Z / 0-9）</label>
+        </div>
         <div class="shot-rec-sub shot-camera-fields" hidden>
           <label>摄像头设备 <select><option>本机摄像头（示例）</option></select></label>
           <label>位置 <select id="shot-camera-corner" aria-label="摄像头位置"><option>右下</option><option>左下</option><option>右上</option><option>左上</option></select></label>
           <label>大小 <select id="shot-camera-size" aria-label="摄像头大小"><option>小</option><option selected>中</option><option>大</option></select></label>
           <label class="shot-inline-opt"><input type="checkbox" id="shot-camera-circle">圆形</label>
           <label class="shot-inline-opt"><input type="checkbox" id="shot-camera-mirror" checked>镜像</label>
+          ${button("video-cam-rotate", "旋转摄像头", "旋转 0°", "shot-btn secondary")}
+          <label>边框 <select id="shot-camera-border" aria-label="摄像头边框粗细"><option>无边框</option><option selected>细边框</option><option>中边框</option><option>粗边框</option></select></label>
+          <label>颜色 <select id="shot-camera-border-color" aria-label="摄像头边框颜色"><option value="#dcecff">白</option><option value="#0b75d1">钴蓝</option><option value="#2b8a3e">翠绿</option><option value="#f08c00">琥珀</option><option value="#1e293b">炭黑</option></select></label>
         </div>
         <div class="shot-rec-sub shot-quick-fields" hidden>
           <label>导出画质 <select id="shot-quick-quality" aria-label="快速录制画质"><option>轻量</option><option selected>标准</option><option>高清</option></select></label>
           <label class="shot-inline-opt"><input type="checkbox" id="shot-quick-autosave">直接存至视频目录</label>
+          <span class="shot-quick-note">边录边编码直出 MP4（不支持键鼠动画与回放剪辑）</span>
         </div>
       </div>
       <div class="shot-rec-sub shot-live-annotate-bar" hidden>
-        ${[["pen", "画笔"], ["arrow", "箭头"], ["rect", "矩形"], ["number", "序号"]].map(([t, lbl], i) => `<button type="button" class="shot-btn secondary${i === 0 ? " is-active" : ""}" data-live-tool="${t}">${lbl}</button>`).join("")}
+        ${[["pen", "画笔"], ["arrow", "箭头"], ["rect", "矩形"], ["ellipse", "椭圆"], ["highlight", "荧光笔"], ["number", "序号"]].map(([t, lbl], i) => `<button type="button" class="shot-btn secondary${i === 0 ? " is-active" : ""}" data-live-tool="${t}">${lbl}</button>`).join("")}
         ${["#e03131", "#0b75d1", "#2b8a3e", "#f08c00"].map((c, i) => `<button type="button" class="shot-btn secondary shot-live-swatch${i === 0 ? " is-active" : ""}" data-live-color="${c}" aria-label="标注颜色"><i style="background:${c}"></i></button>`).join("")}
-        ${button("video-ann-undo", "撤销标注", "撤销", "shot-btn secondary")}${button("video-ann-clear", "清空标注", "清空", "shot-btn secondary")}${button("video-ann-done", "切回穿透", "穿透", "shot-btn secondary")}
+        ${[["0.75", "细"], ["1", "中"], ["1.5", "粗"]].map(([w, lbl], i) => `<button type="button" class="shot-btn secondary${i === 1 ? " is-active" : ""}" data-live-width="${w}">${lbl}</button>`).join("")}
+        ${button("video-ann-undo", "撤销标注", "撤销", "shot-btn secondary")}${button("video-ann-redo", "重做标注", "重做", "shot-btn secondary")}${button("video-ann-clear", "清空标注", "清空", "shot-btn secondary")}${button("video-ann-done", "切回穿透", "穿透", "shot-btn secondary")}
       </div>
       <div class="shot-rec-card shot-video-trim" hidden>
         <label class="shot-trim-seek"><span>回放进度</span><input id="shot-playhead" class="shot-slider" type="range" min="0" step="0.1"></label>
@@ -1395,17 +1445,34 @@ const CapturePreview = (function createPreview() {
         <div class="shot-trim-row">
           ${["左", "上", "右", "下"].map(side => `<label>裁${side}<input type="number" min="0" value="0" data-crop="${side}"></label>`).join("")}
           ${button("video-reset-crop", "重置裁剪", "重置", "shot-btn secondary")}
+          <span class="shot-count-pill" id="shot-output-summary"></span>
         </div>
       </div>
       <div class="shot-rec-card shot-video-mixer" hidden>
         <span class="shot-mixer-title">音轨、动效与导出选项</span>
         ${[["system","系统声音"],["mic","麦克风"]].map(([id,label]) => `<div data-track="${id}"><label>${label}<input class="shot-slider" type="range" min="0" max="100" value="100" aria-label="${label}音量"></label><output>100%</output><label class="shot-inline-opt"><input type="checkbox" aria-label="${label}静音">静音</label></div>`).join("")}
-        <label class="shot-inline-opt" data-effect="mouse"><input type="checkbox" checked>鼠标动画</label>
-        <label class="shot-inline-opt" data-effect="keys"><input type="checkbox" checked>快捷键动画</label>
+        <div class="shot-cue-subrow" data-effect="mouse">
+          <label class="shot-inline-opt"><input id="shot-mix-mouse" type="checkbox" checked>鼠标动画</label>
+          <label class="shot-inline-opt"><input id="shot-mix-mouse-left" type="checkbox" checked>左键</label>
+          <label class="shot-inline-opt"><input id="shot-mix-mouse-right" type="checkbox" checked>右键</label>
+          <label class="shot-inline-opt"><input id="shot-mix-mouse-wheel" type="checkbox" checked>滚轮</label>
+          <label class="shot-inline-opt"><input id="shot-mix-mouse-simplify" type="checkbox" ${recPrefs.simplifyMouse ? "checked" : ""}>防叠圈</label>
+          <label class="shot-inline-opt">大小<select id="shot-mix-mouse-size"><option value="0.75">小</option><option value="1" selected>中</option><option value="1.35">大</option></select></label>
+        </div>
+        <div class="shot-cue-subrow" data-effect="keys">
+          <label class="shot-inline-opt"><input id="shot-mix-keys" type="checkbox" checked>快捷键动画</label>
+          <label class="shot-inline-opt"><input id="shot-mix-key-combo" type="checkbox" checked>组合键</label>
+          <label class="shot-inline-opt"><input id="shot-mix-key-other" type="checkbox" checked>其他键</label>
+          <label class="shot-inline-opt"><input id="shot-mix-key-mod" type="checkbox">修饰键</label>
+          <label class="shot-inline-opt"><input id="shot-mix-key-char" type="checkbox" ${recPrefs.captureChars ? "checked" : ""}>字符键</label>
+          <label class="shot-inline-opt">背景<select id="shot-mix-key-bg"><option value="#101c2c">深海蓝</option><option value="#18181b">炭黑</option><option value="#334155">石板灰</option><option value="#0b4f8c">钴蓝</option></select></label>
+        </div>
         <label class="shot-inline-opt">显示进度<select id="shot-progress-style" aria-label="显示进度"><option>无进度</option><option>底部进度条</option><option>计时文字</option><option>倒计时</option></select></label>
+        <label class="shot-inline-opt">进度颜色<select id="shot-progress-color"><option value="#2d9cff">海蓝</option><option value="#f97316">橙金</option><option value="#10b981">翡翠</option><option value="#f8fafc">亮白</option></select></label>
         <label class="shot-inline-opt">画质<select id="shot-export-quality" aria-label="导出画质"><option>轻量</option><option selected>标准</option><option>高清</option></select></label>
-        <label class="shot-inline-opt"><input type="checkbox" id="shot-export-hw">硬件加速</label>
-        <label class="shot-inline-opt"><input type="checkbox" id="shot-close-after">导出后关闭</label>
+        <label class="shot-inline-opt"><input type="checkbox" id="shot-export-hw" ${recPrefs.hw ? "checked" : ""}>硬件加速</label>
+        <label class="shot-inline-opt"><input type="checkbox" id="shot-loop-preview">循环预览</label>
+        <label class="shot-inline-opt"><input type="checkbox" id="shot-close-after" ${recPrefs.closeAfter ? "checked" : ""}>导出后关闭</label>
       </div>
       <div class="shot-panel-footer shot-rec-footer">
         <div class="shot-status-wrap"><i class="shot-status-dot" data-state="accent" aria-hidden="true"></i><p class="shot-video-status" role="status"></p></div>
@@ -1413,7 +1480,7 @@ const CapturePreview = (function createPreview() {
       </div>`;
     view.querySelector("img").src = shot.image.toDataURL();
     recordingClip = { view, frame, rect: areaRect, shot, stage: recovered ? "review" : "ready", elapsed: recovered?.elapsed || 0, left: 0, position: 0,
-      trimStart: 0, trimEnd: recovered?.elapsed || 0, options: recovered?.options || { cameraSize: 1, mirror: true }, annotating: false, liveMarks: [], savedOnce: false, timer: null };
+      trimStart: 0, trimEnd: recovered?.elapsed || 0, options: recovered?.options || { cameraSize: 1, mirror: true, camRotate: 0, camBorder: 1, camBorderColor: "#dcecff", captureChars: recPrefs.captureChars }, annotating: false, liveMarks: [], liveRedo: [], savedOnce: false, timer: null };
     if (recovered) {
       view.querySelector("#shot-video-end").value = recovered.elapsed.toFixed(1);
       view.querySelector("#shot-playhead").max = recovered.elapsed.toFixed(1);
@@ -1423,13 +1490,34 @@ const CapturePreview = (function createPreview() {
       recordingClock(recordingClip);
     }
     view.querySelector(".shot-video-options").onchange = () => {
-      recordingClip.options = Object.fromEntries(["system", "mic", "mouse", "keys", "camera"].map(
-        value => [value, view.querySelector("#shot-video-" + value).checked]));
-      recordingClip.options.corner = view.querySelector("#shot-camera-corner").selectedIndex;
-      recordingClip.options.cameraSize = view.querySelector("#shot-camera-size").selectedIndex;
-      recordingClip.options.circle = view.querySelector("#shot-camera-circle").checked;
-      recordingClip.options.mirror = view.querySelector("#shot-camera-mirror").checked;
-      recordingClip.options.quickMode = view.querySelector("#shot-mode").selectedIndex === 1;
+      const quickMode = view.querySelector("#shot-mode").selectedIndex === 1;
+      const mouseEl = view.querySelector("#shot-video-mouse"), keysEl = view.querySelector("#shot-video-keys");
+      if (quickMode) {
+        mouseEl.checked = false;
+        keysEl.checked = false;
+        mouseEl.disabled = true;
+        keysEl.disabled = true;
+      } else {
+        mouseEl.disabled = false;
+        keysEl.disabled = false;
+      }
+      recordingClip.options = {
+        ...recordingClip.options,
+        ...Object.fromEntries(["system", "mic", "mouse", "keys", "camera"].map(
+          value => [value, view.querySelector("#shot-video-" + value).checked])),
+        captureChars: view.querySelector("#shot-video-chars").checked,
+        corner: view.querySelector("#shot-camera-corner").selectedIndex,
+        cameraSize: view.querySelector("#shot-camera-size").selectedIndex,
+        circle: view.querySelector("#shot-camera-circle").checked,
+        mirror: view.querySelector("#shot-camera-mirror").checked,
+        camBorder: view.querySelector("#shot-camera-border").selectedIndex,
+        camBorderColor: view.querySelector("#shot-camera-border-color").value,
+        quickMode,
+      };
+      updateRecording();
+    };
+    view.querySelector("#shot-export-format").onchange = ev => {
+      view.querySelector("#shot-loop-preview").checked = ev.target.selectedIndex > 0;
       updateRecording();
     };
     view.querySelector(".shot-video-mixer").onchange = updateRecording;
@@ -1438,8 +1526,20 @@ const CapturePreview = (function createPreview() {
     view.querySelectorAll("[data-live-tool]").forEach(btn => btn.onclick = () => {
       view.querySelectorAll("[data-live-tool]").forEach(el => el.classList.toggle("is-active", el === btn));
     });
+    view.querySelector(".shot-video-image").onclick = () => {
+      if (!recordingClip || !recordingClip.annotating) return;
+      const tool = view.querySelector("[data-live-tool].is-active")?.dataset.liveTool || "pen";
+      const color = view.querySelector("[data-live-color].is-active")?.dataset.liveColor || "#e03131";
+      const width = Number(view.querySelector("[data-live-width].is-active")?.dataset.liveWidth || "1");
+      recordingClip.liveMarks.push({ tool, color, width });
+      recordingClip.liveRedo = [];
+      renderLiveAnnotations(recordingClip);
+    };
     view.querySelectorAll("[data-live-color]").forEach(btn => btn.onclick = () => {
       view.querySelectorAll("[data-live-color]").forEach(el => el.classList.toggle("is-active", el === btn));
+    });
+    view.querySelectorAll("[data-live-width]").forEach(btn => btn.onclick = () => {
+      view.querySelectorAll("[data-live-width]").forEach(el => el.classList.toggle("is-active", el === btn));
     });
     view.querySelector("#shot-playhead").oninput = ev => {
       recordingClip.position = Number(ev.target.value);
@@ -1480,13 +1580,18 @@ const CapturePreview = (function createPreview() {
     if (!svg) return;
     if (!clip.liveMarks?.length) { svg.innerHTML = ""; return; }
     svg.innerHTML = clip.liveMarks.map(m => {
+      const sw = 2.2 * (m.width || 1);
       if (m.tool === "arrow")
-        return `<line x1="22" y1="30" x2="54" y2="48" stroke="${m.color}" stroke-width="2.2" stroke-linecap="round"/><polygon points="55,48.5 47,49 51,42" fill="${m.color}"/>`;
+        return `<line x1="22" y1="30" x2="54" y2="48" stroke="${m.color}" stroke-width="${sw}" stroke-linecap="round"/><polygon points="55,48.5 47,49 51,42" fill="${m.color}"/>`;
       if (m.tool === "rect")
-        return `<rect x="52" y="20" width="24" height="20" rx="2" fill="none" stroke="${m.color}" stroke-width="2"/>`;
+        return `<rect x="52" y="20" width="24" height="20" rx="2" fill="none" stroke="${m.color}" stroke-width="${sw}"/>`;
+      if (m.tool === "ellipse")
+        return `<ellipse cx="64" cy="34" rx="14" ry="10" fill="none" stroke="${m.color}" stroke-width="${sw}"/>`;
+      if (m.tool === "highlight")
+        return `<path d="M16,42 L56,42" fill="none" stroke="${m.color}" stroke-opacity="0.45" stroke-width="${Math.max(7, sw * 3.5)}" stroke-linecap="round"/>`;
       if (m.tool === "number")
-        return `<circle cx="34" cy="64" r="5" fill="${m.color}" stroke="#fff" stroke-width="1"/><text x="34" y="66" text-anchor="middle" font-size="6" font-weight="700" fill="#fff">1</text>`;
-      return `<path d="M16,58 Q28,42 40,56 T62,48" fill="none" stroke="${m.color}" stroke-width="2.2" stroke-linecap="round"/>`;
+        return `<line x1="34" y1="64" x2="52" y2="52" stroke="${m.color}" stroke-width="${sw}" stroke-linecap="round"/><circle cx="34" cy="64" r="5" fill="${m.color}" stroke="#fff" stroke-width="1"/><text x="34" y="66" text-anchor="middle" font-size="6" font-weight="700" fill="#fff">1</text>`;
+      return `<path d="M16,58 Q28,42 40,56 T62,48" fill="none" stroke="${m.color}" stroke-width="${sw}" stroke-linecap="round"/>`;
     }).join("");
   }
   function updateRecording() {
@@ -1497,6 +1602,8 @@ const CapturePreview = (function createPreview() {
     view.querySelector(".shot-video-options").hidden = stage !== "ready";
     view.querySelector(".shot-camera-fields").hidden = !clip.options.camera;
     view.querySelector(".shot-microphone-field").hidden = !clip.options.mic;
+    const keyFields = view.querySelector(".shot-key-fields");
+    if (keyFields) keyFields.hidden = !(clip.options.keys && !clip.options.quickMode);
     const quickFields = view.querySelector(".shot-quick-fields");
     if (quickFields) quickFields.hidden = !clip.options.quickMode;
     const inset = view.querySelector(".shot-video-camera");
@@ -1505,6 +1612,12 @@ const CapturePreview = (function createPreview() {
     inset.dataset.size = clip.options.cameraSize ?? 1;
     inset.classList.toggle("round", !!clip.options.circle);
     inset.classList.toggle("mirrored", clip.options.mirror !== false);
+    const bw = [0, 1, 2, 3.5][clip.options.camBorder ?? 1];
+    inset.style.borderWidth = bw + "px";
+    inset.style.borderColor = clip.options.camBorderColor || "#dcecff";
+    inset.dataset.rotate = String(clip.options.camRotate || 0);
+    const rotBtn = view.querySelector('[data-shot="video-cam-rotate"]');
+    if (rotBtn) rotBtn.textContent = `旋转 ${clip.options.camRotate || 0}°`;
     const annBar = view.querySelector(".shot-live-annotate-bar");
     if (annBar) annBar.hidden = !(clip.annotating && (live || paused));
     view.querySelector(".shot-video-trim").hidden = !review;
@@ -1519,6 +1632,14 @@ const CapturePreview = (function createPreview() {
       cropBox.dataset.cropped = String(hasCrop);
       cropBox.style.inset = review ? `${Math.min(40, crops[1])}px ${Math.min(40, crops[2])}px ${Math.min(40, crops[3])}px ${Math.min(40, crops[0])}px` : "0";
     }
+    const outSummary = view.querySelector("#shot-output-summary");
+    if (outSummary && review) {
+      const spd = parseFloat(view.querySelector("#shot-speed").value) || 1;
+      const rw = Math.max(40, (clip.rect?.w || 420) - crops[0] - crops[2]);
+      const rh = Math.max(40, (clip.rect?.h || 224) - crops[1] - crops[3]);
+      const span = Math.max(0.1, (clip.trimEnd || clip.elapsed) - (clip.trimStart || 0)) / spd;
+      outSummary.textContent = `输出 ${Math.round(rw)} × ${Math.round(rh)} px · ${span.toFixed(1)}s${spd !== 1 ? ` (${spd}×)` : ""}`;
+    }
     const trimSpan = view.querySelector(".shot-trim-span");
     if (trimSpan && clip.elapsed > 0) {
       const sPct = clamp(clip.trimStart / clip.elapsed, 0, 1) * 100;
@@ -1526,16 +1647,20 @@ const CapturePreview = (function createPreview() {
       trimSpan.style.left = sPct + "%";
       trimSpan.style.width = Math.max(2, ePct - sPct) + "%";
     }
+    const spd = parseFloat(view.querySelector("#shot-speed")?.value || "1") || 1;
     const pStyle = view.querySelector("#shot-progress-style")?.selectedIndex || 0;
+    const pColor = view.querySelector("#shot-progress-color")?.value || "#2d9cff";
     const pBar = view.querySelector(".shot-progress-bar"), pPill = view.querySelector(".shot-progress-pill");
     const frac = clip.elapsed > 0 ? clamp(clip.position / clip.elapsed, 0, 1) : 0;
     if (pBar) {
       pBar.hidden = !(review && pStyle === 1);
       pBar.firstElementChild.style.width = (frac * 100).toFixed(1) + "%";
+      pBar.firstElementChild.style.background = pColor;
     }
     if (pPill) {
       pPill.hidden = !(review && (pStyle === 2 || pStyle === 3));
-      pPill.textContent = formatClock(pStyle === 2 ? clip.position : Math.max(0, clip.elapsed - clip.position));
+      const outCur = clip.position / spd, outMax = clip.elapsed / spd;
+      pPill.textContent = formatClock(pStyle === 2 ? outCur : Math.max(0, outMax - outCur));
     }
     const primary = view.querySelector('[data-shot="video-start"]');
     primary.hidden = stage === "delay";
@@ -1564,7 +1689,8 @@ const CapturePreview = (function createPreview() {
       if (id === "annotate") control.classList.toggle("is-active", !!clip.annotating);
     }
     const label = stage === "delay" ? `${Math.max(1, Math.ceil(clip.left))} 秒后开始录制` :
-      clip.annotating && (live || paused) ? "标注绘制中" :
+      paused && clip.annotating ? "已暂停 · 标注绘制中" :
+      clip.annotating && live ? "标注绘制中" :
       live ? "正在录制" : paused ? "已暂停" : review ? "回放" : "就绪";
     view.querySelector("header b").textContent = review ? "录屏回放" : "屏幕录制";
     const status = view.querySelector(".shot-video-status");
@@ -1589,11 +1715,20 @@ const CapturePreview = (function createPreview() {
     }
     positionRecorder(view, clip.rect, stage);
     const marker = view.querySelector(".shot-video-position");
-    marker.hidden = !(clip.options.mouse && (review || live || paused)) ||
-      (review && !mixer.querySelector('[data-effect="mouse"] input').checked);
-    const key = view.querySelector(".shot-video-key");
-    key.hidden = !(clip.options.keys && (review || live || paused)) ||
-      (review && !mixer.querySelector('[data-effect="keys"] input').checked);
+    const showMouse = clip.options.mouse && (review || live || paused) && (!review || view.querySelector("#shot-mix-mouse")?.checked);
+    marker.hidden = !showMouse;
+    const mScale = review ? Number(view.querySelector("#shot-mix-mouse-size")?.value || 1) : 1;
+    marker.style.transform = `scale(${mScale})`;
+    const keyWrap = view.querySelector(".shot-video-keys");
+    const showKeys = clip.options.keys && (review || live || paused) && (!review || view.querySelector("#shot-mix-keys")?.checked);
+    if (keyWrap) {
+      keyWrap.hidden = !showKeys;
+      const bg = review ? view.querySelector("#shot-mix-key-bg")?.value || "#101c2c" : "#101c2c";
+      const capsules = ["Ctrl+T"];
+      if (!review || view.querySelector("#shot-mix-key-other")?.checked) capsules.push("Enter");
+      if (review && view.querySelector("#shot-mix-key-char")?.checked) capsules.push("yxrl");
+      keyWrap.innerHTML = capsules.slice(-recPrefs.keyHistory).map(k => `<kbd class="shot-video-key" style="background:${bg}">${k}</kbd>`).join("");
+    }
     marker.style.left = 21 + ((review ? clip.position : clip.elapsed) * 12) % 58 + "%";
     marker.style.top = 48 + Math.sin((review ? clip.position : clip.elapsed) * 1.8) * 12 + "%";
   }
@@ -1608,11 +1743,17 @@ const CapturePreview = (function createPreview() {
     if (!clip) return;
     if (id === "video-close") return closeRecording();
     if (id === "video-repeat") return recordingPanel(clip.shot);
+    if (id === "video-cam-rotate") {
+      clip.options.camRotate = ((clip.options.camRotate || 0) + 90) % 360;
+      updateRecording();
+      return;
+    }
     if (id === "video-redo") {
       clearInterval(clip.timer);
       clip.elapsed = 0;
       clip.position = 0;
       clip.liveMarks = [];
+      clip.liveRedo = [];
       clip.annotating = false;
       clip.stage = Number(clip.view.querySelector("#shot-delay").value) ? "delay" : "live";
       clip.left = Number(clip.view.querySelector("#shot-delay").value);
@@ -1626,19 +1767,32 @@ const CapturePreview = (function createPreview() {
       if (clip.annotating && !clip.liveMarks.length) {
         const tool = clip.view.querySelector("[data-live-tool].is-active")?.dataset.liveTool || "pen";
         const color = clip.view.querySelector("[data-live-color].is-active")?.dataset.liveColor || "#e03131";
-        clip.liveMarks.push({ tool, color });
+        const width = Number(clip.view.querySelector("[data-live-width].is-active")?.dataset.liveWidth || "1");
+        clip.liveMarks.push({ tool, color, width });
+        clip.liveRedo = [];
         renderLiveAnnotations(clip);
       }
       updateRecording();
       return;
     }
     if (id === "video-ann-undo") {
-      clip.liveMarks.pop();
-      renderLiveAnnotations(clip);
+      if (clip.liveMarks.length) {
+        clip.liveRedo = clip.liveRedo || [];
+        clip.liveRedo.push(clip.liveMarks.pop());
+        renderLiveAnnotations(clip);
+      }
+      return;
+    }
+    if (id === "video-ann-redo") {
+      if (clip.liveRedo?.length) {
+        clip.liveMarks.push(clip.liveRedo.pop());
+        renderLiveAnnotations(clip);
+      }
       return;
     }
     if (id === "video-ann-clear") {
       clip.liveMarks = [];
+      clip.liveRedo = [];
       renderLiveAnnotations(clip);
       return;
     }
@@ -1705,8 +1859,13 @@ const CapturePreview = (function createPreview() {
       if (clip.stage === "delay" && (clip.left -= delta) <= 0) clip.stage = "live";
       else if (clip.stage === "live") clip.elapsed += delta;
       else if (clip.stage === "review" && clip.playing) {
-        clip.position = Math.min(clip.trimEnd || clip.elapsed, clip.position + delta * parseFloat(clip.view.querySelector("#shot-speed").value));
-        if (clip.position >= (clip.trimEnd || clip.elapsed)) clip.playing = false;
+        const endAt = clip.trimEnd || clip.elapsed;
+        const startAt = clip.trimStart || 0;
+        clip.position += delta * parseFloat(clip.view.querySelector("#shot-speed").value);
+        if (clip.position >= endAt) {
+          if (clip.view.querySelector("#shot-loop-preview")?.checked) clip.position = startAt;
+          else { clip.position = endAt; clip.playing = false; }
+        }
       } else if (clip.stage === "paused" || clip.stage === "review") return;
       updateRecording();
     }, 100);
@@ -1733,14 +1892,17 @@ const CapturePreview = (function createPreview() {
         <div class="shot-video-options">
           <label>滚动方向 <select id="shot-scroll-axis"><option>纵向向下</option><option>横向向右</option></select></label>
           <label class="shot-inline-opt"><input id="shot-scroll-auto" type="checkbox" checked>滚动后自动拼接</label>
+          <label class="shot-inline-opt"><input id="shot-scroll-autocrop" type="checkbox" ${recPrefs.autoCropReverse ? "checked" : ""}>回滚自动裁剪</label>
+          <label class="shot-inline-opt"><input id="shot-scroll-shortcuts" type="checkbox" ${recPrefs.scrollShortcuts ? "checked" : ""}>响应快捷键</label>
         </div>
       </div>
       <div class="shot-scroll-stage">
         <div class="shot-scroll-source" tabindex="0" aria-label="可滚动示例区域"></div>
+        <div class="shot-scroll-green" aria-hidden="true"></div>
       </div>
       <div class="shot-panel-footer shot-rec-footer">
         <div class="shot-status-wrap"><i class="shot-status-dot" data-state="positive" aria-hidden="true"></i><p class="shot-video-status" role="status"></p></div>
-        <div class="shot-row">${button("scroll-add", "拼接下一屏", "拼接下一屏", "shot-btn secondary")}${button("scroll-auto", "自动滚动", "自动滚动", "shot-btn secondary")}${button("scroll-reset", "清空重截", "清空重截", "shot-btn secondary")}${button("scroll-finish", "完成长截图", "完成长截图", "shot-btn primary")}${button("scroll-copy", "复制长截图", "复制", "shot-btn secondary")}${button("scroll-save", "保存长截图", "保存", "shot-btn secondary")}</div>
+        <div class="shot-row">${button("scroll-add", "拼接下一屏", "拼接下一屏", "shot-btn secondary")}${button("scroll-crop-head", "裁顶 / 裁左 (J)", "裁顶 (J)", "shot-btn secondary")}${button("scroll-crop-tail", "裁底 / 裁右 (K)", "裁底 (K)", "shot-btn secondary")}${button("scroll-auto", "自动滚动", "自动滚动", "shot-btn secondary")}${button("scroll-reset", "清空重截", "清空重截", "shot-btn secondary")}${button("scroll-ocr", "识别文字", "识别", "shot-btn secondary")}${button("scroll-quicksave", "快速保存", "快存", "shot-btn secondary")}${button("scroll-copy", "复制长截图", "复制", "shot-btn secondary")}${button("scroll-save", "保存长截图", "保存", "shot-btn secondary")}${button("scroll-finish", "完成长截图", "完成长截图", "shot-btn primary")}</div>
       </div>`;
     const images = view.querySelector(".shot-scroll-source");
     for (let page = 1; page <= 5; page++) {
@@ -1755,12 +1917,19 @@ const CapturePreview = (function createPreview() {
       canvasPreview.setAttribute("aria-label", "示例第 " + page + " 屏");
       images.append(canvasPreview);
     }
-    scrollClip = { view, frame, images, horizontal: false, shot, page: 0, autoRolling: false, autoTimer: null };
+    scrollClip = { view, frame, images, horizontal: false, shot, headPage: 0, page: 0, autoRolling: false, autoTimer: null, rewound: false };
     function update() {
-      const n = scrollClip.page + 1;
+      const n = Math.max(1, scrollClip.page - scrollClip.headPage + 1);
       const badge = view.querySelector("#shot-scroll-count");
       if (badge) badge.textContent = `${n} 屏`;
-      view.querySelector("p").textContent = `${n} 屏已拼接 · 离线演示`;
+      view.querySelector("p").textContent = scrollClip.rewound
+        ? `已回滚自动裁剪至第 ${scrollClip.page + 1} 屏（共 ${n} 屏）· 离线演示`
+        : `${n} 屏已拼接${scrollClip.headPage > 0 ? `（已裁前 ${scrollClip.headPage} 屏）` : ""} · 离线演示`;
+      scrollClip.rewound = false;
+      const headBtn = view.querySelector('[data-shot="scroll-crop-head"]');
+      const tailBtn = view.querySelector('[data-shot="scroll-crop-tail"]');
+      if (headBtn) headBtn.textContent = scrollClip.horizontal ? "裁左 (J)" : "裁顶 (J)";
+      if (tailBtn) tailBtn.textContent = scrollClip.horizontal ? "裁右 (K)" : "裁底 (K)";
       const autoBtn = view.querySelector('[data-shot="scroll-auto"]');
       if (autoBtn) {
         autoBtn.textContent = scrollClip.autoRolling ? "停止滚动" : "自动滚动";
@@ -1781,24 +1950,59 @@ const CapturePreview = (function createPreview() {
       if (!view.querySelector("#shot-scroll-auto").checked) return;
       const position = scrollClip.horizontal ? images.scrollLeft : images.scrollTop;
       const span = scrollClip.horizontal ? images.firstElementChild.offsetWidth : images.firstElementChild.offsetHeight;
-      scrollClip.page = Math.min(4, Math.max(scrollClip.page, Math.round(position / span)));
+      const cur = Math.min(4, Math.max(0, Math.round(position / span)));
+      if (cur < scrollClip.page && view.querySelector("#shot-scroll-autocrop").checked) {
+        scrollClip.page = Math.max(scrollClip.headPage, cur);
+        scrollClip.rewound = true;
+      } else {
+        scrollClip.page = Math.max(scrollClip.page, cur);
+      }
       update();
     };
     update();
     positionRecorder(view, shot?.rect, "ready");
     images.focus();
   }
+  function buildScrollCanvas(clip) {
+    const { images, horizontal, shot, headPage, page } = clip;
+    const count = Math.max(1, page - headPage + 1);
+    const w = shot.image.width, h = shot.image.height;
+    const image = canvas(horizontal ? w * count : w, horizontal ? h : h * count);
+    const painter = image.getContext("2d");
+    for (let i = 0; i < count; i++)
+      painter.drawImage(images.children[headPage + i], horizontal ? w * i : 0, horizontal ? 0 : h * i);
+    return image;
+  }
   function scrollAction(id) {
     if (!scrollClip) return;
     if (id === "scroll-close") return closeScroll();
-    const { view, images, horizontal, shot } = scrollClip;
+    const { view, images, horizontal } = scrollClip;
     if (id === "scroll-reset") {
       clearInterval(scrollClip.autoTimer);
       scrollClip.autoRolling = false;
+      scrollClip.headPage = 0;
       scrollClip.page = 0;
       images.scrollTo(0, 0);
       scrollClip.update?.();
       view.querySelector("p").textContent = "已清空重截 · 1 屏已就绪";
+      return;
+    }
+    if (id === "scroll-crop-head") {
+      if (scrollClip.headPage < scrollClip.page) {
+        scrollClip.headPage++;
+        scrollClip.update?.();
+      } else {
+        announce("已是最后一屏，无法继续裁剪头部");
+      }
+      return;
+    }
+    if (id === "scroll-crop-tail") {
+      if (scrollClip.page > scrollClip.headPage) {
+        scrollClip.page--;
+        scrollClip.update?.();
+      } else {
+        announce("已是第一屏，无法继续裁剪尾部");
+      }
       return;
     }
     if (id === "scroll-auto") {
@@ -1826,18 +2030,20 @@ const CapturePreview = (function createPreview() {
       scrollClip.page = Math.min(4, Math.max(scrollClip.page, Math.round(position / span)));
       scrollClip.update?.();
     }
-    if (id === "scroll-copy" || id === "scroll-save") {
-      return announce(id === "scroll-copy" ? `离线演示：已复制 ${scrollClip.page + 1} 屏长截图` : `离线演示：已保存 ${scrollClip.page + 1} 屏 PNG`);
+    if (id === "scroll-copy" || id === "scroll-save" || id === "scroll-quicksave") {
+      const n = Math.max(1, scrollClip.page - scrollClip.headPage + 1);
+      return announce(
+        id === "scroll-copy" ? `离线演示：已复制 ${n} 屏长截图` :
+        id === "scroll-quicksave" ? `离线演示：已快速保存 ${n} 屏长截图至 图片\\YXRL` :
+        `离线演示：已保存 ${n} 屏 PNG`
+      );
     }
-    if (id === "scroll-finish") {
-      const count = scrollClip.page + 1;
-      const w = shot.image.width, h = shot.image.height;
-      const image = canvas(horizontal ? w * count : w, horizontal ? h : h * count);
-      const painter = image.getContext("2d");
-      for (let i = 0; i < count; i++)
-        painter.drawImage(images.children[i], horizontal ? w * i : 0, horizontal ? 0 : h * i);
+    if (id === "scroll-finish" || id === "scroll-ocr") {
+      const image = buildScrollCanvas(scrollClip);
+      const words = scrollClip.shot?.words || [];
       closeScroll();
-      pinImage({ image, words: [], original: { image, words: [] }, marks: [] });
+      pinImage({ image, words, original: { image, words }, marks: [] });
+      if (id === "scroll-ocr") announce("离线演示：已对拼接长截图执行文字识别（桌面版使用内置 PP-OCRv5）");
     }
   }
   function execute(id, from) {
@@ -1882,6 +2088,11 @@ const CapturePreview = (function createPreview() {
         : { tone: "danger", text: "请先填写 API 基础地址与模型名" };
       go("captureSettings");
       return announce(ok ? "离线原型已校验接口地址格式，桌面版支持实际连调" : "请先填写 API 基础地址与模型名");
+    }
+    if (id === "test-hw") {
+      recPrefs.hwStatus = { tone: "positive", text: "离线原型已模拟校验硬件编码，桌面版通过 Media Foundation 实测" };
+      go("captureSettings");
+      return announce("离线原型已校验硬件编码状态，桌面版通过硬件 MFT 实测");
     }
     if (id === "restore" || id.startsWith("clear-") || id.startsWith("record-")) {
       if (id === "restore") keys = { ...defaults };
@@ -2099,12 +2310,60 @@ const CapturePreview = (function createPreview() {
           keys[k] === chord &&
           (["start", "clipboard", "restorePin"].includes(k) || (["record", "scroll", "pin"].includes(k) ? editor?.sel && !editor.pin : editor?.sel || pin)),
       );
-    if (base === "Escape" && (editor || panel || menu || pin || recordingClip || scrollClip))
-      id = scrollClip ? "scroll-close" : recordingClip ? "video-close" : panel ? "close-panel" : menu ? "menu" : "close";
-    if (!id && scrollClip && chord === "A" && !ev.repeat) {
+    if (base === "Escape" && recordingClip?.annotating) {
       ev.preventDefault();
       ev.stopImmediatePropagation();
-      return scrollAction("scroll-auto");
+      return videoAction("video-ann-done");
+    }
+    if (base === "Escape" && (editor || panel || menu || pin || recordingClip || scrollClip))
+      id = scrollClip ? "scroll-close" : recordingClip ? "video-close" : panel ? "close-panel" : menu ? "menu" : "close";
+    if (!id && recordingClip && !target.closest("input,select,textarea")) {
+      if (keys.pauseRecord && keys.pauseRecord === chord && ["live", "paused"].includes(recordingClip.stage) && !ev.repeat) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return videoAction("video-pause");
+      }
+      if (recordingClip.annotating && ["Ctrl+Z", "Ctrl+Y", "Ctrl+Shift+Z"].includes(chord)) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return videoAction(chord === "Ctrl+Z" ? "video-ann-undo" : "video-ann-redo");
+      }
+      const toolIdx = recordingClip.annotating && ["1", "2", "3", "4", "5", "6"].indexOf(chord);
+      if (recordingClip.annotating && toolIdx >= 0) {
+        recordingClip.view.querySelectorAll("[data-live-tool]")[toolIdx]?.click();
+        ev.preventDefault();
+        return;
+      }
+      if (recordingClip.stage === "review" && base === " " && !ev.repeat) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return videoAction("video-start");
+      }
+      if (recordingClip.stage === "review" && (base === "ArrowLeft" || base === "ArrowRight")) {
+        const step = ev.shiftKey ? 0.1 : 0.5;
+        recordingClip.position = clamp(recordingClip.position + (base === "ArrowRight" ? step : -step), recordingClip.trimStart || 0, recordingClip.trimEnd || recordingClip.elapsed);
+        updateRecording();
+        ev.preventDefault();
+        return;
+      }
+    }
+    if (!id && scrollClip && !ev.repeat && scrollClip.view.querySelector("#shot-scroll-shortcuts")?.checked !== false) {
+      const scrollKeyMap = {
+        A: "scroll-auto",
+        J: "scroll-crop-head",
+        K: "scroll-crop-tail",
+        L: "scroll-finish",
+        E: "scroll-add",
+        "Shift+C": "scroll-ocr",
+        "Ctrl+C": "scroll-copy",
+        "Ctrl+S": "scroll-quicksave",
+        "Ctrl+Shift+S": "scroll-save",
+      };
+      if (scrollKeyMap[chord]) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return scrollAction(scrollKeyMap[chord]);
+      }
     }
     if (!id && editor?.sel && (chord === "Shift+4" || chord === "Shift+8"))
       id = chord === "Shift+4" ? "number" : "text";
@@ -2233,6 +2492,18 @@ const CapturePreview = (function createPreview() {
       if (el.id === "shot-url") endpoint = el.value;
       if (el.id === "shot-model") model = el.value;
       if (el.id === "shot-default-lang") language = el.value.trim() || "简体中文";
+      if (el.id === "rec-pref-hw") recPrefs.hw = el.checked;
+      if (el.id === "rec-pref-closeafter") recPrefs.closeAfter = el.checked;
+      if (el.id === "rec-pref-hidetoolbar") recPrefs.hideToolbar = el.checked;
+      if (el.id === "rec-pref-simplifymouse") recPrefs.simplifyMouse = el.checked;
+      if (el.id === "rec-pref-capturechars") recPrefs.captureChars = el.checked;
+      if (el.id === "rec-pref-autocrop") recPrefs.autoCropReverse = el.checked;
+      if (el.id === "rec-pref-scrollkeys") recPrefs.scrollShortcuts = el.checked;
+      if (el.id === "rec-pref-keyhistory") recPrefs.keyHistory = Number(el.value) || 5;
+      if (el.id === "rec-pref-keyseconds") recPrefs.keySeconds = Number(el.value) || 2;
+      if (el.id === "rec-pref-maxmerge") recPrefs.maxCharMerge = Number(el.value) || 5;
+      if (el.id === "rec-pref-quickfolder") recPrefs.quickFolder = el.value;
+      if (el.id === "rec-pref-overwrite") recPrefs.overwriteQuick = el.value === "1";
     });
   }
   return { settings, connect, reset, busy: () => !!(editor || menu || panel || recordingClip || scrollClip) };

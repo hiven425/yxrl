@@ -62,7 +62,8 @@ internal static class Native
             SetLayeredWindowAttributes(hwnd, 0, (byte)Math.Clamp(Math.Round(opacity * 255), 25, 255), lwaAlpha);
     }
     [DllImport("user32")] private static extern bool SetWindowDisplayAffinity(nint window, uint affinity);
-    internal static bool ExcludeFromCapture(nint hwnd) => hwnd != 0 && SetWindowDisplayAffinity(hwnd, 0x11);
+    internal static bool SetCaptureExcluded(nint hwnd, bool excluded) => hwnd != 0 && SetWindowDisplayAffinity(hwnd, excluded ? 0x11u : 0x00u);
+    internal static bool ExcludeFromCapture(nint hwnd) => SetCaptureExcluded(hwnd, true);
     [DllImport("user32", SetLastError=true, CharSet=CharSet.Unicode)] internal static extern nint SetWindowsHookEx(int id, MouseProc proc, nint module, uint thread);
     [DllImport("kernel32", CharSet=CharSet.Unicode)] internal static extern nint GetModuleHandle(string? module);
     [DllImport("user32")] internal static extern bool UnhookWindowsHookEx(nint hook);

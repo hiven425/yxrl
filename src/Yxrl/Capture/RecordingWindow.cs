@@ -19,47 +19,66 @@ namespace Yxrl.Capture;
 
 internal sealed class RecordingWindow : Window
 {
+    private static readonly (string Label, uint Rgb)[] BorderColors =
+    [
+        ("白", 0xF6F6F6u),
+        ("钴蓝", 0x0B75D1u),
+        ("翠绿", 0x2B8A3Eu),
+        ("琥珀", 0xF08C00u),
+        ("炭黑", 0x1E293Bu)
+    ];
+
     private readonly PixelRect area;
     private readonly string sessionRoot;
     private readonly Action<RecordedClip> showPreview;
+    private readonly RecordingPreferences prefs;
     private readonly TextBlock elapsed = new(), status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly Ellipse headerDot = new() { Width = 8, Height = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
     private readonly Ellipse statusDot = new() { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) };
+    private readonly Border optionsCard;
     private readonly StackPanel options = new() { Orientation = Orientation.Vertical };
     private readonly ComboBox fps = new(), delay = new(), mode = new();
     private readonly CheckBox cursor = new() { Content = "显示光标", IsChecked = true };
     private readonly CheckBox system = new() { Content = "系统声音" }, microphone = new() { Content = "麦克风" };
     private readonly CheckBox mouseCues = new() { Content = "鼠标点击和滚轮" }, keyCues = new() { Content = "显示快捷键" },
+        captureChars = new() { Content = "同时记录字符键（A-Z / 0-9）" },
         camera = new() { Content = "摄像头" }, circle = new() { Content = "圆形" },
         cameraMirror = new() { Content = "镜像", IsChecked = true },
         hardwareAccel = new() { Content = "硬件加速" },
+        hideToolbar = new() { Content = "录制中隐藏控制条", IsChecked = true },
         quickAutoSave = new() { Content = "直接存至视频目录" };
-    private readonly ComboBox device = new() { MinWidth = 115, MaxWidth = 180 }, corner = new(), cameraSize = new(), quickQuality = new();
+    private readonly ComboBox device = new() { MinWidth = 115, MaxWidth = 180 }, corner = new(), cameraSize = new(),
+        cameraBorderThickness = new(), cameraBorderColor = new(), quickQuality = new();
+    private readonly Button cameraRotate = new() { Content = "旋转 0°", MinHeight = 26, Padding = new Thickness(8, 2, 8, 2), FontSize = 12 };
     private readonly ComboBox microphoneDevice = new() { MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Stretch };
-    private readonly Border micHost, camHost, quickHost, annotateBar;
+    private readonly Border micHost, keyHost, camHost, quickHost, annotateBar;
     private readonly WrapPanel cameraControls = new(), quickControls = new();
     private readonly Button start = new() { Content = "开始录制" }, pause = new() { Content = "暂停" },
         redo = new() { Content = "重录" }, annotate = new() { Content = "标注" }, cancel = new() { Content = "放弃" };
-    private readonly Button undoAnnotate = new() { Content = "撤销" }, clearAnnotate = new() { Content = "清空" },
-        passAnnotate = new() { Content = "穿透" };
+    private readonly Button undoAnnotate = new() { Content = "撤销" }, redoAnnotate = new() { Content = "重做" },
+        clearAnnotate = new() { Content = "清空" }, passAnnotate = new() { Content = "穿透" };
     private readonly List<(LiveAnnotationTool Tool, Button Button)> toolButtons = [];
     private readonly List<(Color Color, Button Button, Ellipse Swatch)> swatchButtons = [];
+    private readonly List<(double Scale, Button Button)> widthButtons = [];
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private CancellationTokenSource? countdown;
     private RegionRecording? recording;
     internal RecordingSession? ActiveSession => recording?.Session;
+    internal bool IsRecordingActive => recording is not null;
     private readonly RecordingRegionFrame regionFrame;
     private readonly RecordingAnnotationOverlay annotationOverlay;
     internal RecordingRegionFrame RegionFrame => regionFrame;
     internal RecordingAnnotationOverlay AnnotationOverlay => annotationOverlay;
     private RecordingInput? inputCapture;
+    private int cameraRotation;
     private bool paused, abandoned, restarted, closing, forceClose, placeOk, stopping, micaEnabled;
 
-    public RecordingWindow(PixelRect area, string sessionRoot, Action<RecordedClip> showPreview)
+    public RecordingWindow(PixelRect area, string sessionRoot, Action<RecordedClip> showPreview, RecordingPreferences? prefs = null)
     {
         this.area = area;
         this.sessionRoot = sessionRoot;
         this.showPreview = showPreview;
+        this.prefs = prefs ?? new();
         regionFrame = new RecordingRegionFrame(area);
         annotationOverlay = new RecordingAnnotationOverlay(area);
         Title = "YXRL 屏幕录制";
@@ -73,10 +92,17 @@ internal sealed class RecordingWindow : Window
         Topmost = true;
         WindowStartupLocation = WindowStartupLocation.Manual;
         ResizeMode = ResizeMode.NoResize;
-        Width = 392;
+        Width = 416;
         SizeToContent = SizeToContent.Height;
         SetResourceReference(BackgroundProperty, "Surface");
         SetResourceReference(ForegroundProperty, "Ink");
+
+        hardwareAccel.IsChecked = this.prefs.HardwareAcceleration;
+        hideToolbar.IsChecked = this.prefs.HideToolbarWhenRecording;
+        hideToolbar.ToolTip = "将控制条窗口从录制画面中排除（屏幕仍正常操作）";
+        captureChars.IsChecked = this.prefs.CaptureCharKeys;
+        if (!string.IsNullOrWhiteSpace(this.prefs.QuickSaveFolder))
+            quickAutoSave.Content = "直接存至预设目录";
 
         var column = new StackPanel { Margin = new Thickness(14, 12, 14, 12) };
         Content = column;
@@ -156,12 +182,14 @@ internal sealed class RecordingWindow : Window
         options.Children.Add(optSep);
 
         var inputs = new UniformGrid { Columns = 2 };
-        foreach (var control in new[] { cursor, system, microphone, mouseCues, keyCues, camera, hardwareAccel })
+        foreach (var control in new[] { cursor, system, microphone, mouseCues, keyCues, camera, hardwareAccel, hideToolbar })
         {
             control.Margin = new Thickness(0, 3, 8, 3);
             inputs.Children.Add(control);
         }
         options.Children.Add(inputs);
+        hideToolbar.Checked += (_, _) => PositionControls();
+        hideToolbar.Unchecked += (_, _) => PositionControls();
 
         AutomationProperties.SetName(microphoneDevice, "麦克风设备");
         microphoneDevice.ToolTip = "麦克风设备";
@@ -175,13 +203,31 @@ internal sealed class RecordingWindow : Window
         microphone.Unchecked += (_, _) => micHost.Visibility = Visibility.Collapsed;
         options.Children.Add(micHost);
 
+        AutomationProperties.SetName(captureChars, "同时记录字符键");
+        keyHost = SubCard(captureChars, Visibility.Collapsed);
+        keyCues.Checked += (_, _) => keyHost.Visibility = mode.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+        keyCues.Unchecked += (_, _) => keyHost.Visibility = Visibility.Collapsed;
+        options.Children.Add(keyHost);
+
         foreach (string value in new[] { "右下", "左下", "右上", "左上" }) corner.Items.Add(value);
         corner.SelectedIndex = 0;
         foreach (string value in new[] { "小", "中", "大" }) cameraSize.Items.Add(value);
         cameraSize.SelectedIndex = 1;
+        foreach (string value in new[] { "无边框", "细边框", "中边框", "粗边框" }) cameraBorderThickness.Items.Add(value);
+        cameraBorderThickness.SelectedIndex = 1;
+        foreach (var (lbl, _) in BorderColors) cameraBorderColor.Items.Add(lbl);
+        cameraBorderColor.SelectedIndex = 0;
+        cameraRotate.SetResourceReference(StyleProperty, "SecondaryButton");
+        cameraRotate.ToolTip = "顺时针旋转摄像头 90°";
+        cameraRotate.Click += (_, _) =>
+        {
+            cameraRotation = (cameraRotation + 90) % 360;
+            cameraRotate.Content = $"旋转 {cameraRotation}°";
+        };
         foreach (var (control, name) in new (Control, string)[] {
             (device, "摄像头设备"), (corner, "摄像头位置"), (cameraSize, "摄像头大小"),
-            (circle, "圆形摄像头"), (cameraMirror, "摄像头镜像") })
+            (circle, "圆形摄像头"), (cameraMirror, "摄像头镜像"), (cameraRotate, "摄像头旋转"),
+            (cameraBorderThickness, "摄像头边框粗细"), (cameraBorderColor, "摄像头边框颜色") })
         {
             AutomationProperties.SetName(control, name);
             control.Margin = new Thickness(0, 2, 8, 2);
@@ -203,11 +249,22 @@ internal sealed class RecordingWindow : Window
         quickAutoSave.VerticalAlignment = VerticalAlignment.Center;
         AutomationProperties.SetName(quickAutoSave, "直接存至视频目录");
         quickControls.Children.Add(quickAutoSave);
-        quickHost = SubCard(quickControls, Visibility.Collapsed);
-        mode.SelectionChanged += (_, _) => quickHost.Visibility = mode.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+        var quickHint = new TextBlock
+        {
+            Text = "边录边编码直出 MP4（不支持键鼠动画与回放剪辑）",
+            FontSize = 11,
+            Margin = new Thickness(0, 5, 0, 0),
+            TextWrapping = TextWrapping.Wrap
+        };
+        quickHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        var quickStack = new StackPanel();
+        quickStack.Children.Add(quickControls);
+        quickStack.Children.Add(quickHint);
+        quickHost = SubCard(quickStack, Visibility.Collapsed);
+        mode.SelectionChanged += (_, _) => UpdateModeRestrictions();
         options.Children.Add(quickHost);
 
-        var optionsCard = new Border { Margin = new Thickness(0, 0, 0, 10), Child = options };
+        optionsCard = new Border { Margin = new Thickness(0, 0, 0, 10), Child = options };
         optionsCard.SetResourceReference(StyleProperty, "GroupCard");
         optionsCard.Padding = new Thickness(12, 10, 12, 10);
         column.Children.Add(optionsCard);
@@ -241,6 +298,16 @@ internal sealed class RecordingWindow : Window
             if (closing) return;
             SyncAnnotationToggleVisual(drawing);
         });
+        annotationOverlay.ToolChanged += tool => Dispatcher.Invoke(() =>
+        {
+            if (closing) return;
+            SelectAnnotationTool(tool);
+        });
+        annotationOverlay.MarksChanged += () => Dispatcher.Invoke(() =>
+        {
+            if (closing) return;
+            SyncAnnotationHistoryButtons();
+        });
         actions.Children.Add(actionLeft);
         column.Children.Add(actions);
 
@@ -249,6 +316,8 @@ internal sealed class RecordingWindow : Window
             (LiveAnnotationTool.Pen, "画笔"),
             (LiveAnnotationTool.Arrow, "箭头"),
             (LiveAnnotationTool.Rectangle, "矩形"),
+            (LiveAnnotationTool.Ellipse, "椭圆"),
+            (LiveAnnotationTool.Highlight, "荧光笔"),
             (LiveAnnotationTool.Number, "序号") })
         {
             var btn = new Button
@@ -284,7 +353,27 @@ internal sealed class RecordingWindow : Window
             swatchButtons.Add((color, btn, dot));
             annotateRow.Children.Add(btn);
         }
-        foreach (var (btn, name) in new[] { (undoAnnotate, "撤销标注"), (clearAnnotate, "清空标注"), (passAnnotate, "切回穿透") })
+        var widthSep = new Border { Width = 1, Height = 16, Margin = new Thickness(3, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+        widthSep.SetResourceReference(Border.BackgroundProperty, "Line");
+        annotateRow.Children.Add(widthSep);
+        foreach (var (scale, label) in new[] { (0.75, "细"), (1.0, "中"), (1.5, "粗") })
+        {
+            var btn = new Button
+            {
+                Content = label,
+                MinHeight = 26,
+                MinWidth = 26,
+                Padding = new Thickness(6, 2, 6, 2),
+                FontSize = 12,
+                Margin = new Thickness(0, 2, 4, 2)
+            };
+            btn.SetResourceReference(StyleProperty, "SecondaryButton");
+            AutomationProperties.SetName(btn, "标注线宽" + label);
+            btn.Click += (_, _) => SelectAnnotationWidth(scale);
+            widthButtons.Add((scale, btn));
+            annotateRow.Children.Add(btn);
+        }
+        foreach (var (btn, name) in new[] { (undoAnnotate, "撤销标注"), (redoAnnotate, "重做标注"), (clearAnnotate, "清空标注"), (passAnnotate, "切回穿透") })
         {
             btn.SetResourceReference(StyleProperty, "SecondaryButton");
             btn.MinHeight = 26;
@@ -295,12 +384,15 @@ internal sealed class RecordingWindow : Window
             annotateRow.Children.Add(btn);
         }
         undoAnnotate.Click += (_, _) => annotationOverlay.Undo();
+        redoAnnotate.Click += (_, _) => annotationOverlay.Redo();
         clearAnnotate.Click += (_, _) => annotationOverlay.Clear();
         passAnnotate.Click += (_, _) => SetLiveAnnotationMode(false);
         annotateBar = SubCard(annotateRow, Visibility.Collapsed);
         column.Children.Add(annotateBar);
         SelectAnnotationTool(LiveAnnotationTool.Pen);
         SelectAnnotationColor(RecordingAnnotationOverlay.Palette[0]);
+        SelectAnnotationWidth(1.0);
+        SyncAnnotationHistoryButtons();
 
         var statusRow = new DockPanel { Margin = new Thickness(2, 9, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(statusDot, Dock.Left);
@@ -319,9 +411,17 @@ internal sealed class RecordingWindow : Window
         SizeChanged += (_, _) => { if (IsLoaded) PositionControls(); };
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key != Key.Escape || mode.IsDropDownOpen || fps.IsDropDownOpen || delay.IsDropDownOpen ||
+            if (mode.IsDropDownOpen || fps.IsDropDownOpen || delay.IsDropDownOpen ||
                 device.IsDropDownOpen || corner.IsDropDownOpen || cameraSize.IsDropDownOpen ||
+                cameraBorderThickness.IsDropDownOpen || cameraBorderColor.IsDropDownOpen ||
                 quickQuality.IsDropDownOpen || microphoneDevice.IsDropDownOpen)
+                return;
+            if (annotationOverlay.IsDrawing && annotationOverlay.HandleDrawingKey(e.Key, Keyboard.Modifiers))
+            {
+                e.Handled = true;
+                return;
+            }
+            if (e.Key != Key.Escape)
                 return;
             e.Handled = true;
             Close();
@@ -338,11 +438,37 @@ internal sealed class RecordingWindow : Window
 
     internal void RefreshTheme() => ApplyChrome();
 
+    internal void TogglePauseFromHotkey()
+    {
+        if (recording is not null && !stopping && !closing)
+            TogglePause();
+    }
+
     private void ApplyChrome()
     {
         micaEnabled = Theme.ApplyWindowChrome(this, Native.BackdropKind.Mica);
         if (micaEnabled) Background = Brushes.Transparent;
         else SetResourceReference(BackgroundProperty, "Surface");
+    }
+
+    private void UpdateModeRestrictions()
+    {
+        bool quick = mode.SelectedIndex == 1;
+        quickHost.Visibility = quick ? Visibility.Visible : Visibility.Collapsed;
+        if (quick)
+        {
+            mouseCues.IsChecked = false;
+            keyCues.IsChecked = false;
+            mouseCues.IsEnabled = false;
+            keyCues.IsEnabled = false;
+            keyHost.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            mouseCues.IsEnabled = true;
+            keyCues.IsEnabled = true;
+            keyHost.Visibility = keyCues.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        }
     }
 
     private static Border SubCard(UIElement child, Visibility initial)
@@ -429,7 +555,7 @@ internal sealed class RecordingWindow : Window
 
     private void PositionControls()
     {
-        placeOk = CaptureWindowPlacement.Place(this, area);
+        placeOk = CaptureWindowPlacement.Place(this, area, hideToolbar.IsChecked == true);
         if (!placeOk) SetStatus("当前选区无法避开录制控制条。请缩小选区。", true);
     }
 
@@ -458,13 +584,21 @@ internal sealed class RecordingWindow : Window
         annotate.SetResourceReference(Control.BackgroundProperty, drawing ? "Hot" : "Paper");
         annotate.SetResourceReference(Control.BorderBrushProperty, drawing ? "Accent" : "PanelBorder");
         annotate.SetResourceReference(Control.ForegroundProperty, drawing ? "Accent" : "Ink");
+        SyncAnnotationHistoryButtons();
         if (recording is not null)
         {
             SetStatus(
-                drawing ? "● 标注绘制中（右键或 Esc 切回操作）" : (paused ? "已暂停" : "● 正在录制"),
+                drawing ? "● 标注绘制中（1-6 切工具，右键或 Esc 切回操作）" : (paused ? "已暂停" : "● 正在录制"),
                 warning: !drawing && !paused,
                 stateDotKey: drawing ? "Accent" : (paused ? "Warning" : "DangerFill"));
         }
+    }
+
+    private void SyncAnnotationHistoryButtons()
+    {
+        undoAnnotate.IsEnabled = annotationOverlay.CanUndo;
+        redoAnnotate.IsEnabled = annotationOverlay.CanRedo;
+        clearAnnotate.IsEnabled = annotationOverlay.HasMarks;
     }
 
     private void SelectAnnotationTool(LiveAnnotationTool selected)
@@ -490,6 +624,18 @@ internal sealed class RecordingWindow : Window
         }
     }
 
+    private void SelectAnnotationWidth(double scale)
+    {
+        annotationOverlay.LineScale = scale;
+        foreach (var (value, btn) in widthButtons)
+        {
+            bool active = Math.Abs(value - scale) < 0.01;
+            btn.SetResourceReference(Control.BackgroundProperty, active ? "Hot" : "Paper");
+            btn.SetResourceReference(Control.BorderBrushProperty, active ? "Accent" : "PanelBorder");
+            btn.SetResourceReference(Control.ForegroundProperty, active ? "Accent" : "Ink");
+        }
+    }
+
     private void RestartRecording()
     {
         if (recording is not { } running || stopping)
@@ -503,17 +649,28 @@ internal sealed class RecordingWindow : Window
         running.Stop(abandon: true);
     }
 
-    internal static string UniqueQuickSavePath(string extension = "mp4", string? customRoot = null)
+    internal static string UniqueQuickSavePath(string extension = "mp4", string? customRoot = null, bool overwrite = false)
     {
-        string baseDir = customRoot ?? Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
-        if (string.IsNullOrWhiteSpace(baseDir))
-            baseDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        string dir = System.IO.Path.Combine(baseDir, "YXRL");
+        string dir;
+        if (!string.IsNullOrWhiteSpace(customRoot))
+        {
+            dir = customRoot.Trim();
+        }
+        else
+        {
+            string baseDir = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+            if (string.IsNullOrWhiteSpace(baseDir))
+                baseDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            dir = System.IO.Path.Combine(baseDir, "YXRL");
+        }
         Directory.CreateDirectory(dir);
         string stem = $"YXRL-{DateTime.Now:yyyyMMdd-HHmmss}";
         string candidate = System.IO.Path.Combine(dir, $"{stem}.{extension}");
-        for (int n = 1; File.Exists(candidate); n++)
-            candidate = System.IO.Path.Combine(dir, $"{stem}_{n}.{extension}");
+        if (!overwrite)
+        {
+            for (int n = 1; File.Exists(candidate); n++)
+                candidate = System.IO.Path.Combine(dir, $"{stem}_{n}.{extension}");
+        }
         return candidate;
     }
 
@@ -537,7 +694,7 @@ internal sealed class RecordingWindow : Window
         {
             if (quickAutoSave.IsChecked == true)
             {
-                target = UniqueQuickSavePath("mp4");
+                target = UniqueQuickSavePath("mp4", prefs.QuickSaveFolder, prefs.OverwriteQuickSave);
             }
             else
             {
@@ -558,14 +715,19 @@ internal sealed class RecordingWindow : Window
                 SetStatus("请选择可用的摄像头，或关闭摄像头后录制。", true);
                 return;
             }
+            int borderThick = cameraBorderThickness.SelectedIndex switch { 0 => 0, 2 => 2, 3 => 4, _ => 1 };
+            uint borderRgb = BorderColors[Math.Clamp(cameraBorderColor.SelectedIndex, 0, BorderColors.Length - 1)].Rgb;
             cameraOptions = new(selectedDevice, (CameraCorner)corner.SelectedIndex, circle.IsChecked == true,
-                cameraMirror.IsChecked == true, (CameraSize)Math.Clamp(cameraSize.SelectedIndex, 0, 2));
+                cameraMirror.IsChecked == true, (CameraSize)Math.Clamp(cameraSize.SelectedIndex, 0, 2),
+                cameraRotation, borderThick, borderRgb);
         }
         bool hwAccel = hardwareAccel.IsChecked == true;
         var session = new CancellationTokenSource();
         countdown = session;
         options.IsEnabled = start.IsEnabled = false;
+        optionsCard.Visibility = Visibility.Collapsed;
         cancel.Visibility = Visibility.Visible;
+        PositionControls();
         try
         {
             if (!RegionRecording.EnsureDisplay())
@@ -581,12 +743,17 @@ internal sealed class RecordingWindow : Window
             var preferences = new RecordingOptions((int)fps.SelectedItem, cursor.IsChecked == true,
                 system.IsChecked == true, microphone.IsChecked == true,
                 mouseCues.IsChecked == true, keyCues.IsChecked == true, cameraOptions,
-                (microphoneDevice.SelectedItem as RecordingMicrophone)?.Id, selectedQuality, hwAccel);
+                (microphoneDevice.SelectedItem as RecordingMicrophone)?.Id, selectedQuality, hwAccel,
+                captureChars.IsChecked == true);
             var newRecording = new RegionRecording(area, preferences, sessionRoot);
             recording = newRecording;
             if (preferences.MouseCues || preferences.KeyCues)
-                inputCapture = new RecordingInput(area, new WindowInteropHelper(this).Handle, preferences.MouseCues, preferences.KeyCues,
-                    newRecording.CueTime, newRecording.AddCue);
+            {
+                nint selfHwnd = new WindowInteropHelper(this).Handle;
+                inputCapture = new RecordingInput(area, selfHwnd, preferences.MouseCues, preferences.KeyCues,
+                    newRecording.CueTime, newRecording.AddCue, preferences.CaptureCharKeys,
+                    () => [selfHwnd, annotationOverlay.Handle]);
+            }
             start.SetResourceReference(StyleProperty, "DangerButton");
             start.Content = "停止录制";
             start.IsEnabled = pause.IsEnabled = redo.IsEnabled = annotate.IsEnabled = true;
@@ -650,6 +817,7 @@ internal sealed class RecordingWindow : Window
             {
                 regionFrame.UpdateState(RecordingFrameState.Ready);
                 elapsed.Text = "00:00";
+                optionsCard.Visibility = Visibility.Visible;
                 options.IsEnabled = start.IsEnabled = pause.IsEnabled = redo.IsEnabled = annotate.IsEnabled = cancel.IsEnabled = true;
                 start.SetResourceReference(StyleProperty, "PrimaryButton");
                 start.Content = "开始录制";
@@ -657,6 +825,7 @@ internal sealed class RecordingWindow : Window
                 pause.Visibility = annotate.Visibility = redo.Visibility = cancel.Visibility = annotateBar.Visibility = Visibility.Collapsed;
                 SyncAnnotationToggleVisual(false);
                 paused = stopping = abandoned = restarted = false;
+                PositionControls();
                 if (shouldRestart)
                 {
                     string? nextTarget = mode.SelectedIndex == 1 && quickAutoSave.IsChecked != true ? target : null;

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using static Yxrl.Capture.MediaFoundation;
 
@@ -24,6 +25,80 @@ internal sealed class Mp4Writer : IDisposable
         nv12 = new byte[checked(width * height * 3 / 2)];
         writer = OpenWriter(path, width, height, fps, withAudio, quality, hardwareAcceleration, out videoStream, out audioStream);
     }
+
+    private Mp4Writer(MfSinkWriter writer, int width, int height, int videoStream)
+    {
+        this.writer = writer;
+        this.width = width;
+        this.height = height;
+        this.videoStream = videoStream;
+        nv12 = new byte[checked(width * height * 3 / 2)];
+    }
+
+    internal static (bool Available, string Message) TestHardwareAcceleration()
+    {
+        try
+        {
+            using var media = new MediaFoundation();
+            var outputType = new MftRegisterTypeInfo { MajorType = Video, Subtype = H264 };
+            Check(MFTEnumEx(VideoEncoderCategory, 0x44u, 0, in outputType, out nint activates, out int count));
+            try
+            {
+                if (count <= 0)
+                    return (false, "未检测到支持 H.264 硬件编码的显卡组件，开启后将自动回退软件编码。");
+            }
+            finally
+            {
+                if (activates != 0)
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        nint item = Marshal.ReadIntPtr(activates, i * IntPtr.Size);
+                        if (item != 0) Marshal.Release(item);
+                    }
+                    Marshal.FreeCoTaskMem(activates);
+                }
+            }
+
+            string probe = Path.Combine(Path.GetTempPath(), $"yxrl-hwtest-{Guid.NewGuid():N}.mp4");
+            try
+            {
+                var sink = OpenWriterCore(probe, 64, 64, 24, false, RecordingQuality.Compact, true, out int videoIndex, out _);
+                using (var testWriter = new Mp4Writer(sink, 64, 64, videoIndex))
+                {
+                    var pixels = new byte[64 * 64 * 4];
+                    long step = TimeSpan.TicksPerSecond / 24;
+                    testWriter.Frame(pixels, 0, step);
+                    testWriter.Frame(pixels, step, step);
+                    testWriter.Complete();
+                }
+                if (!File.Exists(probe) || new FileInfo(probe).Length == 0)
+                    return (false, "硬件编码试写未生成有效文件，已回退软件编码。");
+                return (true, "硬件加速可用（已检测到显卡 H.264 编码器并通过试编码）。");
+            }
+            finally
+            {
+                RecordingFiles.Remove(probe);
+            }
+        }
+        catch (Exception ex) when (ex is COMException or ExternalException or InvalidOperationException or IOException or DllNotFoundException or EntryPointNotFoundException)
+        {
+            return (false, $"硬件加速不可用（{ex.Message}），开启后将自动回退软件编码。");
+        }
+    }
+
+    private static readonly Guid VideoEncoderCategory = new("f79eac7d-e545-4387-bdee-d647d7bde42a");
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MftRegisterTypeInfo
+    {
+        public Guid MajorType;
+        public Guid Subtype;
+    }
+
+    [DllImport("mfplat")]
+    private static extern int MFTEnumEx(Guid category, uint flags, nint inputType, in MftRegisterTypeInfo outputType,
+        out nint activates, out int count);
 
     private static MfSinkWriter OpenWriter(string path, int width, int height, int fps, bool withAudio,
         RecordingQuality quality, bool hardwareAcceleration, out int videoIndex, out int audioIndex)
@@ -194,7 +269,7 @@ internal sealed class Mp4Writer : IDisposable
     public void AudioFrames(byte[] pcm, int length, long time, long duration) =>
         Write(audioStream, pcm, length, time, duration);
 
-    private void Write(int stream, byte[] bytes, int length, long time, long duration)
+    internal static void WriteSampleBytes(MfSinkWriter target, int stream, byte[] bytes, int length, long time, long duration)
     {
         Check(MFCreateMemoryBuffer(length, out var buffer));
         try
@@ -215,7 +290,7 @@ internal sealed class Mp4Writer : IDisposable
                 Check(sample.AddBuffer(buffer));
                 Check(sample.SetSampleTime(time));
                 Check(sample.SetSampleDuration(duration));
-                Check(writer.WriteSample(stream, sample));
+                Check(target.WriteSample(stream, sample));
             }
             finally
             {
@@ -227,6 +302,9 @@ internal sealed class Mp4Writer : IDisposable
             Release(buffer);
         }
     }
+
+    private void Write(int stream, byte[] bytes, int length, long time, long duration) =>
+        WriteSampleBytes(writer, stream, bytes, length, time, duration);
 
     public void Complete() => Check(writer.FinalizeWriter());
     public void Dispose() => Release(writer);

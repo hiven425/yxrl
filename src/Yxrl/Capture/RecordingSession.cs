@@ -5,7 +5,8 @@ using Yxrl.Desktop;
 
 namespace Yxrl.Capture;
 
-internal sealed record RecordingHeader(int Version, PixelRect Area, int Fps, bool SystemAudio, bool Microphone, DateTime Started);
+internal sealed record RecordingHeader(int Version, PixelRect Area, int Fps, bool SystemAudio, bool Microphone, DateTime Started,
+    RecordingQuality Quality = RecordingQuality.Standard);
 internal sealed record RecordingPart(int Index, long Duration, InputCue[] Cues);
 internal sealed record RecordingTracks(string? System, string? Microphone)
 {
@@ -23,7 +24,7 @@ internal sealed class RecordingSession(string folder, RecordingHeader header)
     {
         var folder = Path.Combine(root, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
-        var header = new RecordingHeader(Version, area, options.Fps, options.SystemAudio, options.Microphone, DateTime.UtcNow);
+        var header = new RecordingHeader(Version, area, options.Fps, options.SystemAudio, options.Microphone, DateTime.UtcNow, options.Quality);
         var recording = new RecordingSession(folder, header);
         try
         {

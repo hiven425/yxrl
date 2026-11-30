@@ -1,5 +1,7 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using Yxrl.Desktop;
+using static Yxrl.Capture.MediaFoundation;
 
 namespace Yxrl.Capture;
 
@@ -7,7 +9,7 @@ internal enum RecordingFormat { Mp4, Gif, Webp }
 
 internal sealed record RecordingEdits(PixelRect Crop, double Speed, RecordingMix? Mix = null, bool MouseCues = true, bool KeyCues = true,
     RecordingQuality Quality = RecordingQuality.Standard, RecordingProgressStyle ProgressStyle = RecordingProgressStyle.None,
-    bool HardwareAcceleration = false)
+    bool HardwareAcceleration = false, CueStyleOptions? CueStyle = null, ProgressStyleOptions? ProgressOptions = null)
 {
     public static RecordingEdits Whole(RecordedClip clip) => new(new(0, 0, clip.Width, clip.Height), 1);
     public long Time(long ticks) => (long)Math.Round(ticks / Speed);
@@ -42,11 +44,21 @@ internal static class RecordingExport
         string stage = RecordingFiles.Staging(path);
         try
         {
-            bool hasCues = clip.Cues?.Any(cue => cue.Kind == CueKind.Shortcut ? edits.KeyCues : edits.MouseCues) == true;
-            if (format == RecordingFormat.Mp4 && from == TimeSpan.Zero && to == clip.Duration &&
-                edits.Crop == whole.Crop && edits.Speed == 1 && !hasCues && clip.Tracks?.Available != true &&
-                edits.Quality == RecordingQuality.Standard && edits.ProgressStyle == RecordingProgressStyle.None && !edits.HardwareAcceleration)
+            bool hasCues = clip.Cues?.Any(cue => CueTimeline.IsCueEnabled(cue, edits.MouseCues, edits.KeyCues, edits.CueStyle)) == true;
+            bool sameEncoding = format == RecordingFormat.Mp4 && from == TimeSpan.Zero && to == clip.Duration &&
+                edits.Crop == whole.Crop && edits.Speed == 1 && !hasCues &&
+                edits.ProgressStyle == RecordingProgressStyle.None && edits.Quality == clip.SourceQuality;
+
+            if (sameEncoding && clip.Tracks?.Available != true)
+            {
                 File.Copy(clip.Path, stage);
+                progress?.Report(1);
+            }
+            else if (sameEncoding && clip.Tracks?.Available == true &&
+                TryRemuxWithAudio(clip, stage, edits.Mix ?? new(), cancellation, progress))
+            {
+                progress?.Report(1);
+            }
             else
             {
                 using var media = new MediaFoundation();
@@ -67,6 +79,101 @@ internal static class RecordingExport
         }
     }
 
+    private static bool TryRemuxWithAudio(RecordedClip clip, string stage, RecordingMix mix,
+        CancellationToken cancellation, IProgress<double>? progress)
+    {
+        try
+        {
+            using var media = new MediaFoundation();
+            const int VideoStream = -4;
+            Check(MFCreateSourceReaderFromURL(clip.Path, null, out var reader));
+            try
+            {
+                Check(MFCreateAttributes(out var settings, 1));
+                MfSinkWriter writer;
+                try
+                {
+                    Check(settings.SetUInt32(DisableThrottling, 1));
+                    Check(MFCreateSinkWriterFromURL(stage, 0, settings, out writer));
+                }
+                finally { Release(settings); }
+
+                try
+                {
+                    int videoIndex, audioIndex;
+                    Check(reader.GetNativeMediaType(VideoStream, 0, out var videoType));
+                    try
+                    {
+                        Check(writer.AddStream(videoType, out videoIndex));
+                        Check(writer.SetInputMediaType(videoIndex, videoType, 0));
+                    }
+                    finally { Release(videoType); }
+
+                    Check(MFCreateMediaType(out var audioOut));
+                    try
+                    {
+                        Mp4Writer.SetAudioType(audioOut, Aac);
+                        Check(writer.AddStream(audioOut, out audioIndex));
+                    }
+                    finally { Release(audioOut); }
+
+                    Check(MFCreateMediaType(out var audioIn));
+                    try
+                    {
+                        Mp4Writer.SetAudioType(audioIn, Pcm);
+                        Check(writer.SetInputMediaType(audioIndex, audioIn, 0));
+                    }
+                    finally { Release(audioIn); }
+
+                    Check(writer.BeginWriting());
+                    using var mixer = new RecordingMixer(clip.Tracks!, mix, 0, 1);
+                    long total = Math.Max(1, clip.Duration.Ticks);
+                    long fallbackDur = TimeSpan.TicksPerSecond / clip.Fps;
+                    bool first = true;
+                    long origin = 0;
+                    int frames = 0;
+                    while (true)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        Check(reader.ReadSample(VideoStream, 0, out _, out int flags, out long time, out var sample));
+                        try
+                        {
+                            if ((flags & 2) != 0) break;
+                            if ((flags & 1) != 0) throw new IOException("录屏片段无法读取。");
+                            if (sample is null) continue;
+                            if (first)
+                            {
+                                origin = time;
+                                first = false;
+                            }
+                            long sampleTime = Math.Max(0, time - origin);
+                            Check(sample.SetSampleTime(sampleTime));
+                            long dur = sample.GetSampleDuration(out long d) >= 0 && d > 0 ? d : fallbackDur;
+                            Check(writer.WriteSample(videoIndex, sample));
+                            long endTick = sampleTime + dur;
+                            mixer.WriteThrough((pcm, len, t, d2) => Mp4Writer.WriteSampleBytes(writer, audioIndex, pcm, len, t, d2), endTick);
+                            frames++;
+                            progress?.Report(Math.Clamp((double)endTick / total, 0, 1));
+                        }
+                        finally { Release(sample); }
+                    }
+                    if (frames == 0)
+                        throw new IOException("录屏片段没有可读的视频帧。");
+                    mixer.WriteThrough((pcm, len, t, d2) => Mp4Writer.WriteSampleBytes(writer, audioIndex, pcm, len, t, d2), clip.Duration.Ticks);
+                    Check(writer.FinalizeWriter());
+                    return true;
+                }
+                finally { Release(writer); }
+            }
+            finally { Release(reader); }
+        }
+        catch (Exception ex) when (ex is COMException or ExternalException or IOException)
+        {
+            RecordingFiles.Remove(stage);
+            return false;
+        }
+    }
+
     private static void TrimVideo(RecordedClip clip, ClipReader reader, string path, long start, long end, RecordingEdits edits,
         bool embeddedAudio, CuePainter? effects, CancellationToken cancellation, IProgress<double>? progress)
     {
@@ -77,6 +184,7 @@ internal static class RecordingExport
             edits.Quality, edits.HardwareAcceleration);
         int frames = 0;
         long span = end - start;
+        long outSpan = edits.Time(span);
         foreach (var frame in reader.Samples(embeddedAudio, end))
         {
             cancellation.ThrowIfCancellationRequested();
@@ -86,9 +194,10 @@ internal static class RecordingExport
             long time = edits.Time(first - start), duration = edits.Time(last - start) - time;
             if (frame.IsVideo)
             {
-                effects?.Draw(frame.Data, clip.Width, clip.Height, first, edits.MouseCues, edits.KeyCues);
+                effects?.DrawMouse(frame.Data, clip.Width, clip.Height, first, edits.MouseCues, edits.CueStyle);
                 var outputPixels = edits.Pixels(clip, frame.Data);
-                RecordingProgressPainter.Draw(outputPixels, edits.Crop.Width, edits.Crop.Height, first - start, span, edits.ProgressStyle);
+                effects?.DrawKeys(outputPixels, edits.Crop.Width, edits.Crop.Height, first, edits.KeyCues, edits.CueStyle);
+                RecordingProgressPainter.Draw(outputPixels, edits.Crop.Width, edits.Crop.Height, time, outSpan, edits.ProgressStyle, edits.ProgressOptions);
                 writer.Frame(outputPixels, time, duration);
                 mixer?.WriteThrough(writer, time + duration);
                 frames++;
@@ -152,11 +261,14 @@ internal static class RecordingExport
         long written = start;
         int frames = 0;
         long span = end - start;
+        long outSpan = edits.Time(span);
         void WriteFrame(byte[] pixels, long until)
         {
-            effects?.Draw(pixels, clip.Width, clip.Height, written, edits.MouseCues, edits.KeyCues);
+            effects?.DrawMouse(pixels, clip.Width, clip.Height, written, edits.MouseCues, edits.CueStyle);
             var outputPixels = edits.Pixels(clip, pixels);
-            RecordingProgressPainter.Draw(outputPixels, edits.Crop.Width, edits.Crop.Height, Math.Max(0, written - start), span, edits.ProgressStyle);
+            effects?.DrawKeys(outputPixels, edits.Crop.Width, edits.Crop.Height, written, edits.KeyCues, edits.CueStyle);
+            RecordingProgressPainter.Draw(outputPixels, edits.Crop.Width, edits.Crop.Height,
+                Math.Max(0, edits.Time(written - start)), outSpan, edits.ProgressStyle, edits.ProgressOptions);
             writer.Frame(outputPixels, edits.Time(until - start) - edits.Time(written - start));
             frames++;
         }

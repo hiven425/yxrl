@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Input;
@@ -7,7 +8,7 @@ using Yxrl.Desktop;
 
 namespace Yxrl.Capture;
 
-internal enum LiveAnnotationTool { Pen, Arrow, Rectangle, Number }
+internal enum LiveAnnotationTool { Pen, Arrow, Rectangle, Ellipse, Highlight, Number }
 
 internal sealed class RecordingAnnotationOverlay : Window
 {
@@ -24,20 +25,26 @@ internal sealed class RecordingAnnotationOverlay : Window
     private readonly PixelRect area;
     private readonly AnnotationSurface surface;
     private readonly List<AnnotationMark> marks = [];
+    private readonly List<AnnotationMark> redoStack = [];
     private AnnotationMark? active;
     private int nextNumber = 1;
     private bool closed, drawingMode, positioning;
 
     internal LiveAnnotationTool CurrentTool { get; set; } = LiveAnnotationTool.Pen;
     internal Color CurrentColor { get; set; } = Palette[0];
+    internal double LineScale { get; set; } = 1.0;
     internal bool PassThrough => !drawingMode;
     internal bool IsDrawing => drawingMode;
     internal int MarkCount => marks.Count;
     internal bool HasMarks => marks.Count > 0;
+    internal bool CanUndo => marks.Count > 0;
+    internal bool CanRedo => redoStack.Count > 0;
     internal bool CaptureExcluded => false;
+    internal nint Handle => new WindowInteropHelper(this).Handle;
 
     internal event Action? MarksChanged;
     internal event Action<bool>? DrawingModeChanged;
+    internal event Action<LiveAnnotationTool>? ToolChanged;
 
     public RecordingAnnotationOverlay(PixelRect area)
     {
@@ -67,18 +74,56 @@ internal sealed class RecordingAnnotationOverlay : Window
         DpiChanged += (_, _) => PositionOverlay();
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key == Key.Escape && drawingMode)
-            {
+            if (drawingMode && HandleDrawingKey(e.Key, Keyboard.Modifiers))
                 e.Handled = true;
-                SetDrawingMode(false);
-            }
-            else if (e.Key == Key.Z && Keyboard.Modifiers == ModifierKeys.Control && drawingMode)
-            {
-                e.Handled = true;
-                Undo();
-            }
         };
         Closed += (_, _) => closed = true;
+    }
+
+    internal bool HandleDrawingKey(Key key, ModifierKeys mods)
+    {
+        if (closed || !drawingMode)
+            return false;
+        if (key == Key.Escape)
+        {
+            SetDrawingMode(false);
+            return true;
+        }
+        if (key == Key.Z && mods == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            Clear();
+            return true;
+        }
+        if (key == Key.Z && mods == ModifierKeys.Control)
+        {
+            Undo();
+            return true;
+        }
+        if (key == Key.Y && mods == ModifierKeys.Control)
+        {
+            Redo();
+            return true;
+        }
+        if (mods == ModifierKeys.None)
+        {
+            LiveAnnotationTool? chosen = key switch
+            {
+                Key.D1 or Key.NumPad1 => LiveAnnotationTool.Pen,
+                Key.D2 or Key.NumPad2 => LiveAnnotationTool.Arrow,
+                Key.D3 or Key.NumPad3 => LiveAnnotationTool.Rectangle,
+                Key.D4 or Key.NumPad4 => LiveAnnotationTool.Ellipse,
+                Key.D5 or Key.NumPad5 => LiveAnnotationTool.Highlight,
+                Key.D6 or Key.NumPad6 => LiveAnnotationTool.Number,
+                _ => null
+            };
+            if (chosen is { } tool)
+            {
+                CurrentTool = tool;
+                ToolChanged?.Invoke(tool);
+                return true;
+            }
+        }
+        return false;
     }
 
     internal void SetDrawingMode(bool drawing)
@@ -102,7 +147,22 @@ internal sealed class RecordingAnnotationOverlay : Window
     {
         if (closed || marks.Count == 0)
             return;
+        var last = marks[^1];
         marks.RemoveAt(marks.Count - 1);
+        redoStack.Add(last);
+        RecalculateNextNumber();
+        surface.InvalidateVisual();
+        SyncVisibility(activateWhenDrawing: false);
+        MarksChanged?.Invoke();
+    }
+
+    internal void Redo()
+    {
+        if (closed || redoStack.Count == 0)
+            return;
+        var restored = redoStack[^1];
+        redoStack.RemoveAt(redoStack.Count - 1);
+        marks.Add(restored);
         RecalculateNextNumber();
         surface.InvalidateVisual();
         SyncVisibility(activateWhenDrawing: false);
@@ -115,6 +175,7 @@ internal sealed class RecordingAnnotationOverlay : Window
             return;
         active = null;
         marks.Clear();
+        redoStack.Clear();
         nextNumber = 1;
         surface.InvalidateVisual();
         SyncVisibility(activateWhenDrawing: false);
@@ -128,6 +189,7 @@ internal sealed class RecordingAnnotationOverlay : Window
         closed = true;
         active = null;
         marks.Clear();
+        redoStack.Clear();
         Close();
     }
 
@@ -135,14 +197,15 @@ internal sealed class RecordingAnnotationOverlay : Window
     {
         if (closed || !drawingMode)
             return;
-        if (CurrentTool == LiveAnnotationTool.Number)
+        double scale = Math.Clamp(LineScale, 0.5, 2.5);
+        double thickness = CurrentTool switch
         {
-            marks.Add(new AnnotationMark(LiveAnnotationTool.Number, CurrentColor, 2.8, [point], nextNumber++));
-            surface.InvalidateVisual();
-            MarksChanged?.Invoke();
-            return;
-        }
-        active = new AnnotationMark(CurrentTool, CurrentColor, CurrentTool == LiveAnnotationTool.Pen ? 3.2 : 2.8, [point]);
+            LiveAnnotationTool.Pen => 3.2 * scale,
+            LiveAnnotationTool.Highlight => 16.0 * scale,
+            _ => 2.8 * scale
+        };
+        active = new AnnotationMark(CurrentTool, CurrentColor, thickness, [point],
+            CurrentTool == LiveAnnotationTool.Number ? nextNumber : 0);
         surface.InvalidateVisual();
     }
 
@@ -150,7 +213,7 @@ internal sealed class RecordingAnnotationOverlay : Window
     {
         if (closed || !drawingMode || active is null)
             return;
-        if (active.Tool == LiveAnnotationTool.Pen)
+        if (active.Tool is LiveAnnotationTool.Pen or LiveAnnotationTool.Highlight)
         {
             var prev = active.Points[^1];
             if ((point - prev).Length >= 2.0)
@@ -173,14 +236,24 @@ internal sealed class RecordingAnnotationOverlay : Window
             return;
         var finished = active;
         active = null;
-        bool valid = finished.Tool == LiveAnnotationTool.Pen
-            ? finished.Points.Count >= 2 || (finished.Points.Count == 1)
-            : finished.Points.Count >= 2 && (finished.Points[1] - finished.Points[0]).Length >= 4;
+        bool valid = finished.Tool switch
+        {
+            LiveAnnotationTool.Number => finished.Points.Count >= 1,
+            LiveAnnotationTool.Pen or LiveAnnotationTool.Highlight => finished.Points.Count >= 1,
+            _ => finished.Points.Count >= 2 && (finished.Points[1] - finished.Points[0]).Length >= 4
+        };
         if (valid)
         {
-            if (finished.Tool == LiveAnnotationTool.Pen && finished.Points.Count == 1)
+            if (finished.Tool is LiveAnnotationTool.Pen or LiveAnnotationTool.Highlight && finished.Points.Count == 1)
                 finished.Points.Add(new Point(finished.Points[0].X + 0.5, finished.Points[0].Y + 0.5));
+            else if (finished.Tool == LiveAnnotationTool.Number)
+            {
+                if (finished.Points.Count >= 2 && (finished.Points[1] - finished.Points[0]).Length < 18)
+                    finished = finished with { Points = [finished.Points[0]] };
+                nextNumber++;
+            }
             marks.Add(finished);
+            redoStack.Clear();
             MarksChanged?.Invoke();
         }
         surface.InvalidateVisual();
@@ -337,7 +410,10 @@ internal sealed class RecordingAnnotationOverlay : Window
 
         private static void DrawMark(DrawingContext dc, AnnotationMark mark, double dpi)
         {
-            var brush = new SolidColorBrush(mark.Color);
+            var baseColor = mark.Tool == LiveAnnotationTool.Highlight
+                ? Color.FromArgb(115, mark.Color.R, mark.Color.G, mark.Color.B)
+                : mark.Color;
+            var brush = new SolidColorBrush(baseColor);
             brush.Freeze();
             var pen = new Pen(brush, mark.Thickness)
             {
@@ -349,7 +425,7 @@ internal sealed class RecordingAnnotationOverlay : Window
 
             switch (mark.Tool)
             {
-                case LiveAnnotationTool.Pen when mark.Points.Count >= 2:
+                case LiveAnnotationTool.Pen or LiveAnnotationTool.Highlight when mark.Points.Count >= 2:
                 {
                     var geo = new StreamGeometry();
                     using (var ctx = geo.Open())
@@ -367,44 +443,58 @@ internal sealed class RecordingAnnotationOverlay : Window
                     dc.DrawRoundedRectangle(null, pen, rect, 2, 2);
                     break;
                 }
+                case LiveAnnotationTool.Ellipse when mark.Points.Count >= 2:
+                {
+                    var rect = new Rect(mark.Points[0], mark.Points[1]);
+                    if (rect.Width >= 2 && rect.Height >= 2)
+                        dc.DrawEllipse(null, pen, new Point(rect.X + rect.Width / 2, rect.Y + rect.Height / 2),
+                            rect.Width / 2, rect.Height / 2);
+                    break;
+                }
                 case LiveAnnotationTool.Arrow when mark.Points.Count >= 2:
                 {
-                    var p0 = mark.Points[0];
-                    var p1 = mark.Points[1];
-                    double len = (p1 - p0).Length;
-                    if (len < 2)
-                        break;
-                    double angle = Math.Atan2(p1.Y - p0.Y, p1.X - p0.X);
-                    double head = Math.Clamp(len * 0.28, 10, 18);
-                    double wing = 0.45;
-                    var w1 = new Point(p1.X - head * Math.Cos(angle - wing), p1.Y - head * Math.Sin(angle - wing));
-                    var w2 = new Point(p1.X - head * Math.Cos(angle + wing), p1.Y - head * Math.Sin(angle + wing));
-                    var stemEnd = new Point(p1.X - head * 0.68 * Math.Cos(angle), p1.Y - head * 0.68 * Math.Sin(angle));
-                    dc.DrawLine(pen, p0, stemEnd);
-                    var headGeo = new StreamGeometry();
-                    using (var ctx = headGeo.Open())
-                    {
-                        ctx.BeginFigure(p1, true, true);
-                        ctx.LineTo(w1, true, true);
-                        ctx.LineTo(w2, true, true);
-                    }
-                    headGeo.Freeze();
-                    dc.DrawGeometry(brush, null, headGeo);
+                    DrawArrow(dc, brush, pen, mark.Points[0], mark.Points[1]);
                     break;
                 }
                 case LiveAnnotationTool.Number when mark.Points.Count >= 1:
                 {
                     var c = mark.Points[0];
+                    if (mark.Points.Count >= 2 && (mark.Points[1] - c).Length >= 18)
+                        DrawArrow(dc, brush, pen, c, mark.Points[1]);
+                    double radius = Math.Clamp(12 * (mark.Thickness / 2.8), 9, 17);
                     var whiteBorder = new Pen(Brushes.White, 1.8);
                     whiteBorder.Freeze();
-                    dc.DrawEllipse(brush, whiteBorder, c, 12, 12);
+                    dc.DrawEllipse(brush, whiteBorder, c, radius, radius);
                     var typeface = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
-                    var label = new FormattedText(mark.Number.ToString(), System.Globalization.CultureInfo.CurrentUICulture,
-                        FlowDirection.LeftToRight, typeface, 13, Brushes.White, dpi);
+                    var label = new FormattedText(mark.Number.ToString(), CultureInfo.CurrentUICulture,
+                        FlowDirection.LeftToRight, typeface, radius * 1.08, Brushes.White, dpi);
                     dc.DrawText(label, new Point(c.X - label.Width / 2, c.Y - label.Height / 2));
                     break;
                 }
             }
+        }
+
+        private static void DrawArrow(DrawingContext dc, Brush brush, Pen pen, Point p0, Point p1)
+        {
+            double len = (p1 - p0).Length;
+            if (len < 2)
+                return;
+            double angle = Math.Atan2(p1.Y - p0.Y, p1.X - p0.X);
+            double head = Math.Clamp(len * 0.28, 10, 18);
+            const double wing = 0.45;
+            var w1 = new Point(p1.X - head * Math.Cos(angle - wing), p1.Y - head * Math.Sin(angle - wing));
+            var w2 = new Point(p1.X - head * Math.Cos(angle + wing), p1.Y - head * Math.Sin(angle + wing));
+            var stemEnd = new Point(p1.X - head * 0.68 * Math.Cos(angle), p1.Y - head * 0.68 * Math.Sin(angle));
+            dc.DrawLine(pen, p0, stemEnd);
+            var headGeo = new StreamGeometry();
+            using (var ctx = headGeo.Open())
+            {
+                ctx.BeginFigure(p1, true, true);
+                ctx.LineTo(w1, true, true);
+                ctx.LineTo(w2, true, true);
+            }
+            headGeo.Freeze();
+            dc.DrawGeometry(brush, null, headGeo);
         }
     }
 }

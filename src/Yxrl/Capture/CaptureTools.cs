@@ -66,8 +66,17 @@ internal sealed class CaptureTools : IDisposable
         {
             switch (action)
             {
+                case ShotAction.PauseRecord:
+                    if (recorder is { IsRecordingActive: true })
+                        recorder.TogglePauseFromHotkey();
+                    break;
                 case ShotAction.Start:
                 case ShotAction.Record:
+                    if (action == ShotAction.Start && recorder is { IsRecordingActive: true })
+                    {
+                        recorder.TogglePauseFromHotkey();
+                        return;
+                    }
                     if (selection is not null)
                     {
                         selection.Activate();
@@ -200,13 +209,14 @@ internal sealed class CaptureTools : IDisposable
             recorder.Activate();
             return;
         }
-        var window = new RecordingWindow(area, RecordingsFolder, clip => ShowRecording(clip, area));
+        var window = new RecordingWindow(area, RecordingsFolder, clip => ShowRecording(clip, area), Options.Recording);
         recorder = window;
         window.Closed += (_, _) => recorder = null;
         Show(window);
     }
 
-    private void ShowRecording(RecordedClip clip, PixelRect area) => Show(new RecordingPreview(clip, () => OpenRecording(area)));
+    private void ShowRecording(RecordedClip clip, PixelRect area) =>
+        Show(new RecordingPreview(clip, () => OpenRecording(area), Options.Recording));
 
     public void OfferRecovery(bool interactive = false)
     {
@@ -249,7 +259,11 @@ internal sealed class CaptureTools : IDisposable
             scrolling.Activate();
             return;
         }
-        scrolling = new ScrollWindow(area, image => Show(new ShotWindow(this, new ShotDocument(image))));
+        scrolling = new ScrollWindow(area, image => Show(new ShotWindow(this, new ShotDocument(image))),
+            Options.LongShot,
+            image => Show(new TextToolWindow(this, new ShotDocument(image), false)),
+            Options.Recording.QuickSaveFolder,
+            Options.Recording.OverwriteQuickSave);
         scrolling.Closed += (_, _) => scrolling = null;
         Show(scrolling);
     }

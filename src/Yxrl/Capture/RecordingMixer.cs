@@ -27,7 +27,10 @@ internal sealed class RecordingMixer : IDisposable
         catch { system?.Dispose(); throw; }
     }
 
-    public void WriteThrough(Mp4Writer writer, long ticks)
+    public void WriteThrough(Mp4Writer writer, long ticks) =>
+        WriteThrough((pcm, length, time, duration) => writer.AudioFrames(pcm, length, time, duration), ticks);
+
+    public void WriteThrough(Action<byte[], int, long, long> writeAudio, long ticks)
     {
         long end = RecordingAudio.Frames(ticks);
         while (written < end)
@@ -50,7 +53,7 @@ internal sealed class RecordingMixer : IDisposable
             }
             long start = RecordingAudio.Time(written);
             written += count;
-            writer.AudioFrames(output, count * Block, start, RecordingAudio.Time(written) - start);
+            writeAudio(output, count * Block, start, RecordingAudio.Time(written) - start);
         }
     }
 

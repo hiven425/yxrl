@@ -140,6 +140,8 @@ internal sealed class SettingsStore(string directory)
         var shortcuts = (JsonObject)(capture["shortcuts"] ??= new JsonObject());
         foreach (var action in Enum.GetValues<Capture.ShotAction>())
             shortcuts[JsonNamingPolicy.CamelCase.ConvertName(action.ToString())] = next.Capture.Shortcuts[action];
+        capture["recording"] = JsonSerializer.SerializeToNode(next.Capture.Recording, Json);
+        capture["longShot"] = JsonSerializer.SerializeToNode(next.Capture.LongShot, Json);
         var translation = Section("translation");
         translation["baseUrl"] = next.Translation.BaseUrl;
         translation["model"] = next.Translation.Model;

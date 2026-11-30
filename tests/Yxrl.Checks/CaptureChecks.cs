@@ -28,13 +28,27 @@ internal static class CaptureChecks
         store.Load();
         Check(store.ReadError is null && store.Current.Capture.Shortcuts.Start == "Ctrl+1" &&
             store.Current.Capture.Shortcuts.Record == "G" && store.Current.Capture.Shortcuts.LongShot == "L", "旧配置默认值");
-        var shortcuts = new ShotShortcuts(Start: "Ctrl+Alt+F9", Ocr: "", Record: "", LongShot: "F8", RestorePin: "Ctrl+Shift+R");
+        var shortcuts = new ShotShortcuts(Start: "Ctrl+Alt+F9", Ocr: "", Record: "", LongShot: "F8", RestorePin: "Ctrl+Shift+R", PauseRecord: "Ctrl+Shift+P");
+        var customRec = new RecordingPreferences(
+            HardwareAcceleration: true,
+            CloseAfterExport: true,
+            HideToolbarWhenRecording: false,
+            SimplifyMouseAnimation: false,
+            KeyHistoryCount: 8,
+            KeyDisplaySeconds: 4,
+            MaxCharMerge: 12,
+            CaptureCharKeys: true,
+            QuickSaveFolder: dir.FullName,
+            OverwriteQuickSave: true);
+        var customLong = new LongShotPreferences(AutoCropOnReverse: true, RespondShortcuts: false);
         var changed = store.Current with
         {
             Capture = new CaptureOptions
             {
                 Enabled = false,
-                Shortcuts = shortcuts
+                Shortcuts = shortcuts,
+                Recording = customRec,
+                LongShot = customLong
             },
             Translation = new TranslationOptions("http://localhost:1234/v1", "example", "英文")
         };
@@ -42,7 +56,10 @@ internal static class CaptureChecks
         var reopened = new SettingsStore(dir.FullName);
         reopened.Load();
         Check(reopened.Current == changed && reopened.Current.Capture.Shortcuts.RestorePin == "Ctrl+Shift+R" &&
-            (int? )JsonNode.Parse(File.ReadAllText(store.FilePath))?["capture"]?["futureOption"] == 12, "关闭与改键读回、保留扩展字段");
+            reopened.Current.Capture.Shortcuts.PauseRecord == "Ctrl+Shift+P" &&
+            reopened.Current.Capture.Recording == customRec &&
+            reopened.Current.Capture.LongShot == customLong &&
+            (int? )JsonNode.Parse(File.ReadAllText(store.FilePath))?["capture"]?["futureOption"] == 12, "关闭、改键、录屏与长截图偏好读回及扩展字段保留");
         Check(!ShotChord.TryParse("Ctrl+Ctrl+1", out _) && !ShotChord.TryParse("A", out _) && ShotChord.TryParse("Ctrl+1", out var k) && k.ToString() == "Ctrl+1", "按键解析");
         try
         {
@@ -51,6 +68,28 @@ internal static class CaptureChecks
                 Shortcuts = new(Start: "Ctrl+2")
             }.Validate();
             throw new Exception("接受了重复按键");
+        }
+        catch (FormatException)
+        {
+        }
+        try
+        {
+            new CaptureOptions
+            {
+                Recording = new RecordingPreferences(KeyHistoryCount: 0)
+            }.Validate();
+            throw new Exception("接受了越界的按键历史数量");
+        }
+        catch (FormatException)
+        {
+        }
+        try
+        {
+            new CaptureOptions
+            {
+                Recording = new RecordingPreferences(MaxCharMerge: 99)
+            }.Validate();
+            throw new Exception("接受了越界的字符合并上限");
         }
         catch (FormatException)
         {
@@ -279,6 +318,30 @@ internal static class CaptureChecks
         }
         Verify(false, new Int32Rect(0, 0, 64, 42), 17);
         Verify(true, new Int32Rect(0, 0, 64, 42), 21);
+
+        // 回滚识别（AutoCropOnReverse = false -> Rewound；AutoCropOnReverse = true -> Trimmed）及手动裁头/裁尾
+        const int rwWidth = 72, rwHeight = 140;
+        var rwBytes = new byte[rwWidth * rwHeight * 4];
+        rng.NextBytes(rwBytes);
+        var rwSrc = BitmapSource.Create(rwWidth, rwHeight, 96, 96, PixelFormats.Bgr32, null, rwBytes, rwWidth * 4);
+        var f0 = new CroppedBitmap(rwSrc, new Int32Rect(0, 0, 72, 48));
+        var f1 = new CroppedBitmap(rwSrc, new Int32Rect(0, 20, 72, 48));
+        var f2 = new CroppedBitmap(rwSrc, new Int32Rect(0, 40, 72, 48));
+        var rewound = new ScrollStitch(horizontal: false) { AutoCropOnReverse = false };
+        Check(rewound.Append(f0) == StitchResult.Added && rewound.Append(f1) == StitchResult.Added && rewound.Append(f2) == StitchResult.Added, "回滚前置三屏拼接");
+        Check(rewound.TotalLength == 88 && rewound.Append(f1) == StitchResult.Rewound && rewound.TotalLength == 88 && rewound.CurrentOffset == 20,
+            "关闭回滚自动裁剪时应保持总长并更新视口偏移");
+        Check(rewound.CropTail() && rewound.TotalLength == 68 && !rewound.CropTail(), "裁底应裁去当前视口下方内容并在底边返回 false");
+        Check(rewound.CropHead() && rewound.TotalLength == 48 && rewound.CurrentOffset == 0 && !rewound.CropHead(), "裁顶应裁去当前视口上方内容并在顶边返回 false");
+        byte[] keptExpected = new byte[72 * 48 * 4], keptActual = new byte[keptExpected.Length];
+        f1.CopyPixels(keptExpected, 72 * 4, 0);
+        rewound.Finish().CopyPixels(keptActual, 72 * 4, 0);
+        Check(keptExpected.Where((_, idx) => idx % 4 != 3).SequenceEqual(keptActual.Where((_, idx) => idx % 4 != 3)), "裁头裁尾后像素应精确对应中间视口");
+
+        var autoTrim = new ScrollStitch(horizontal: false) { AutoCropOnReverse = true };
+        Check(autoTrim.Append(f0) == StitchResult.Added && autoTrim.Append(f1) == StitchResult.Added && autoTrim.Append(f2) == StitchResult.Added, "自动回滚裁剪前置拼接");
+        Check(autoTrim.Append(f1) == StitchResult.Trimmed && autoTrim.TotalLength == 68 && autoTrim.CurrentOffset == 20,
+            "开启回滚自动裁剪后回滚应自动截断尾部并更新长度");
     }
 
     private static void CheckClipboardImage(string directory)

@@ -21,7 +21,24 @@ namespace Yxrl.Capture;
 
 internal sealed class RecordingPreview : Window
 {
+    private static readonly (string Label, uint Rgb)[] KeyBgColors =
+    [
+        ("深海蓝", 0x101C2Cu),
+        ("炭黑", 0x18181Bu),
+        ("石板灰", 0x334155u),
+        ("钴蓝", 0x0B4F8Cu)
+    ];
+
+    private static readonly (string Label, uint Rgb)[] ProgressColors =
+    [
+        ("海蓝", 0x2D9CFFu),
+        ("橙金", 0xF97316u),
+        ("翡翠", 0x10B981u),
+        ("亮白", 0xF8FAFCu)
+    ];
+
     private readonly RecordedClip clip;
+    private readonly RecordingPreferences prefs;
     internal RecordedClip SourceClip => clip;
     private readonly MediaElement video = new() { LoadedBehavior = MediaState.Manual, UnloadedBehavior = MediaState.Manual, Stretch = Stretch.Uniform };
     private readonly CuePreview cues;
@@ -29,13 +46,29 @@ internal sealed class RecordingPreview : Window
     private readonly ProgressPreview progressOverlay = new();
     private readonly TrimRangeBar trimBar = new();
     private readonly RecordingTrackView? systemTrack, microphoneTrack;
-    private readonly CheckBox mouse = new() { Content = "鼠标动画", IsChecked = true }, keys = new() { Content = "快捷键动画", IsChecked = true },
-        hardwareAccel = new() { Content = "硬件加速" }, closeAfterExport = new() { Content = "导出后关闭" };
+    private readonly CheckBox mouse = new() { Content = "鼠标动画", IsChecked = true },
+        mouseLeft = new() { Content = "左键", IsChecked = true },
+        mouseRight = new() { Content = "右键", IsChecked = true },
+        mouseMiddle = new() { Content = "中键", IsChecked = true },
+        mouseWheel = new() { Content = "滚轮", IsChecked = true },
+        simplifyMouse = new() { Content = "防叠圈", IsChecked = true },
+        keys = new() { Content = "快捷键动画", IsChecked = true },
+        keyCombo = new() { Content = "组合键", IsChecked = true },
+        keyOther = new() { Content = "其他键", IsChecked = true },
+        keyModifier = new() { Content = "修饰键" },
+        keyChar = new() { Content = "字符键" },
+        hardwareAccel = new() { Content = "硬件加速" },
+        loopPreview = new() { Content = "循环预览" },
+        closeAfterExport = new() { Content = "导出后关闭" };
+    private readonly ComboBox mouseSize = new(), mouseSpeed = new(), keySize = new(), keyBgColor = new(),
+        progressSize = new(), progressColor = new();
+    private readonly WrapPanel mouseSubRow = new(), keySubRow = new();
     private readonly Slider position = new();
     private readonly TextBox first = new() { Width = 70, MinHeight = 28, Padding = new Thickness(6, 3, 6, 3) },
         last = new() { Width = 70, MinHeight = 28, Padding = new Thickness(6, 3, 6, 3) };
     private readonly TextBox[] crop = [MarginInput(), MarginInput(), MarginInput(), MarginInput()];
     private readonly TextBlock time = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center },
+        outputSummary = new() { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center },
         status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly Ellipse statusDot = new() { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) };
     private readonly Button play = new() { Content = "播放", IsEnabled = false },
@@ -50,9 +83,10 @@ internal sealed class RecordingPreview : Window
     private string? lastSavedPath;
     private bool playing, updatingSeek, updatingRange, updatingCrop, saved, forceClose, preserve, micaEnabled;
 
-    public RecordingPreview(RecordedClip clip, Action repeat)
+    public RecordingPreview(RecordedClip clip, Action repeat, RecordingPreferences? prefs = null)
     {
         this.clip = clip;
+        this.prefs = prefs ?? new();
         Title = "YXRL 录屏回放";
         if (Theme.AppIcon is { } appIcon) Icon = appIcon;
         AutomationProperties.SetAutomationId(this, "YxrlRecordingPreview");
@@ -62,12 +96,17 @@ internal sealed class RecordingPreview : Window
         SnapsToDevicePixels = true;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         var work = SystemParameters.WorkArea;
-        Width = Math.Min(840, work.Width);
-        Height = Math.Min(700, work.Height);
-        MinWidth = Math.Min(540, Width);
-        MinHeight = Math.Min(390, Height);
+        Width = Math.Min(880, work.Width);
+        Height = Math.Min(750, work.Height);
+        MinWidth = Math.Min(560, Width);
+        MinHeight = Math.Min(420, Height);
         SetResourceReference(BackgroundProperty, "Surface");
         SetResourceReference(ForegroundProperty, "Ink");
+
+        hardwareAccel.IsChecked = this.prefs.HardwareAcceleration;
+        closeAfterExport.IsChecked = this.prefs.CloseAfterExport;
+        simplifyMouse.IsChecked = this.prefs.SimplifyMouseAnimation;
+        keyChar.IsChecked = this.prefs.CaptureCharKeys || (clip.Cues?.Any(c => c.Kind == CueKind.KeyChar) == true);
 
         var frame = new DockPanel { Margin = new Thickness(14, 12, 14, 12), LastChildFill = true };
         Content = frame;
@@ -94,6 +133,11 @@ internal sealed class RecordingPreview : Window
             }
             finally { updatingCrop = false; }
             UpdateCropPreview();
+        };
+        cropOverlay.CenterClicked += () =>
+        {
+            if (play.IsEnabled)
+                TogglePlayback();
         };
         var theater = new Border
         {
@@ -167,9 +211,20 @@ internal sealed class RecordingPreview : Window
                     SyncTracks(target, playing);
                     ReadPosition();
                     UpdateCues();
+                    UpdateOutputSummary();
                 }
             }
             finally { updatingRange = false; }
+        };
+        trimBar.SeekRequested += sec =>
+        {
+            if (!position.IsEnabled)
+                return;
+            var target = TimeSpan.FromSeconds(sec);
+            video.Position = target;
+            SyncTracks(target, playing);
+            ReadPosition();
+            UpdateCues();
         };
 
         var transportStack = new StackPanel();
@@ -195,6 +250,8 @@ internal sealed class RecordingPreview : Window
             {
                 video.SpeedRatio = ratio;
                 SyncTracks(video.Position, playing);
+                UpdateCues();
+                UpdateOutputSummary();
             }
         };
         var speedGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -208,14 +265,31 @@ internal sealed class RecordingPreview : Window
         var trimTimes = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         AddTime(trimTimes, "开始（秒）", first, 0);
         AddTime(trimTimes, "结束（秒）", last, clip.Duration.TotalSeconds);
-        first.TextChanged += (_, _) => { if (!updatingRange) { SyncTrimBar(); UpdateCues(); } };
-        last.TextChanged += (_, _) => { if (!updatingRange) { SyncTrimBar(); UpdateCues(); } };
+        first.TextChanged += (_, _) => { if (!updatingRange) { SyncTrimBar(); UpdateCues(); UpdateOutputSummary(); } };
+        last.TextChanged += (_, _) => { if (!updatingRange) { SyncTrimBar(); UpdateCues(); UpdateOutputSummary(); } };
         trimRow.Children.Add(trimTimes);
         editStack.Children.Add(trimRow);
 
         var editSep = new Border { Height = 1, Margin = new Thickness(0, 0, 0, 8) };
         editSep.SetResourceReference(Border.BackgroundProperty, "Line");
         editStack.Children.Add(editSep);
+
+        var spatialDock = new DockPanel();
+        outputSummary.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        Typography.SetNumeralAlignment(outputSummary, FontNumeralAlignment.Tabular);
+        var summaryPill = new Border
+        {
+            CornerRadius = new CornerRadius(5),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(8, 2.5, 8, 2.5),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
+            Child = outputSummary
+        };
+        summaryPill.SetResourceReference(Border.BackgroundProperty, "Card");
+        summaryPill.SetResourceReference(Border.BorderBrushProperty, "Line");
+        DockPanel.SetDock(summaryPill, Dock.Right);
+        spatialDock.Children.Add(summaryPill);
 
         var spatial = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         string[] sides = ["裁左", "裁上", "裁右", "裁下"];
@@ -239,7 +313,8 @@ internal sealed class RecordingPreview : Window
             UpdateCropPreview();
         };
         spatial.Children.Add(resetCrop);
-        editStack.Children.Add(spatial);
+        spatialDock.Children.Add(spatial);
+        editStack.Children.Add(spatialDock);
 
         var editCard = new Border { Margin = new Thickness(0, 0, 0, 8), Child = editStack };
         editCard.SetResourceReference(StyleProperty, "GroupCard");
@@ -247,51 +322,152 @@ internal sealed class RecordingPreview : Window
         controls.Children.Add(editCard);
 
         // Audio tracks, cues, progress & export options
-        var soundEffects = new WrapPanel { Margin = new Thickness(4, 2, 4, 2) };
-        if (clip.Tracks?.System is { } systemPath)
+        bool hasMouseCues = clip.Cues?.Any(c => c.Kind is CueKind.Left or CueKind.Right or CueKind.Middle or CueKind.WheelUp or CueKind.WheelDown) == true;
+        bool hasKeyCues = clip.Cues?.Any(c => c.Kind is CueKind.Shortcut or CueKind.KeyChar or CueKind.KeyModifier or CueKind.KeyOther) == true;
+
+        var soundEffectsStack = new StackPanel { Margin = new Thickness(4, 2, 4, 2) };
+        if (clip.Tracks?.Available == true)
         {
-            systemTrack = new("系统声音", systemPath, message => SetStatus(message, true));
-            soundEffects.Children.Add(systemTrack);
+            var trackRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+            if (clip.Tracks?.System is { } systemPath)
+            {
+                systemTrack = new("系统声音", systemPath, message => SetStatus(message, true));
+                trackRow.Children.Add(systemTrack);
+            }
+            if (clip.Tracks?.Microphone is { } microphonePath)
+            {
+                microphoneTrack = new("麦克风", microphonePath, message => SetStatus(message, true));
+                trackRow.Children.Add(microphoneTrack);
+            }
+            soundEffectsStack.Children.Add(trackRow);
         }
-        if (clip.Tracks?.Microphone is { } microphonePath)
+
+        if (hasMouseCues)
         {
-            microphoneTrack = new("麦克风", microphonePath, message => SetStatus(message, true));
-            soundEffects.Children.Add(microphoneTrack);
+            var mRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 0, 2) };
+            mouse.Margin = new Thickness(0, 2, 12, 2);
+            mouse.FontWeight = FontWeights.Medium;
+            mouse.Checked += (_, _) => { mouseSubRow.IsEnabled = true; UpdateCues(); };
+            mouse.Unchecked += (_, _) => { mouseSubRow.IsEnabled = false; UpdateCues(); };
+            mRow.Children.Add(mouse);
+
+            foreach (var cb in new[] { mouseLeft, mouseRight, mouseMiddle, mouseWheel, simplifyMouse })
+            {
+                cb.Margin = new Thickness(0, 2, 10, 2);
+                cb.Checked += (_, _) => UpdateCues();
+                cb.Unchecked += (_, _) => UpdateCues();
+                mouseSubRow.Children.Add(cb);
+            }
+            foreach (var s in new[] { "小", "中", "大" }) mouseSize.Items.Add(s);
+            mouseSize.SelectedIndex = 1;
+            mouseSize.MinHeight = 25;
+            mouseSize.Padding = new Thickness(7, 2, 22, 2);
+            AutomationProperties.SetName(mouseSize, "鼠标动画大小");
+            mouseSize.SelectionChanged += (_, _) => UpdateCues();
+            AddLabeledOption(mouseSubRow, "大小", mouseSize);
+
+            foreach (var s in new[] { "慢", "标准", "快" }) mouseSpeed.Items.Add(s);
+            mouseSpeed.SelectedIndex = 1;
+            mouseSpeed.MinHeight = 25;
+            mouseSpeed.Padding = new Thickness(7, 2, 22, 2);
+            AutomationProperties.SetName(mouseSpeed, "鼠标动画速度");
+            mouseSpeed.SelectionChanged += (_, _) => UpdateCues();
+            AddLabeledOption(mouseSubRow, "速度", mouseSpeed);
+
+            mRow.Children.Add(mouseSubRow);
+            soundEffectsStack.Children.Add(mRow);
         }
-        foreach (var (button, condition) in new[] { (mouse, clip.Cues?.Any(c => c.Kind != CueKind.Shortcut) == true),
-            (keys, clip.Cues?.Any(c => c.Kind == CueKind.Shortcut) == true) })
+
+        if (hasKeyCues)
         {
-            if (!condition) continue;
-            button.Margin = new Thickness(0, 3, 14, 3);
-            button.Checked += (_, _) => UpdateCues();
-            button.Unchecked += (_, _) => UpdateCues();
-            soundEffects.Children.Add(button);
+            var kRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 0, 2) };
+            keys.Margin = new Thickness(0, 2, 12, 2);
+            keys.FontWeight = FontWeights.Medium;
+            keys.Checked += (_, _) => { keySubRow.IsEnabled = true; UpdateCues(); };
+            keys.Unchecked += (_, _) => { keySubRow.IsEnabled = false; UpdateCues(); };
+            kRow.Children.Add(keys);
+
+            foreach (var cb in new[] { keyCombo, keyOther, keyModifier, keyChar })
+            {
+                cb.Margin = new Thickness(0, 2, 10, 2);
+                cb.Checked += (_, _) => UpdateCues();
+                cb.Unchecked += (_, _) => UpdateCues();
+                keySubRow.Children.Add(cb);
+            }
+            foreach (var s in new[] { "小", "中", "大" }) keySize.Items.Add(s);
+            keySize.SelectedIndex = 1;
+            keySize.MinHeight = 25;
+            keySize.Padding = new Thickness(7, 2, 22, 2);
+            AutomationProperties.SetName(keySize, "按键文字大小");
+            keySize.SelectionChanged += (_, _) => UpdateCues();
+            AddLabeledOption(keySubRow, "字号", keySize);
+
+            foreach (var (lbl, _) in KeyBgColors) keyBgColor.Items.Add(lbl);
+            keyBgColor.SelectedIndex = 0;
+            keyBgColor.MinHeight = 25;
+            keyBgColor.Padding = new Thickness(7, 2, 22, 2);
+            AutomationProperties.SetName(keyBgColor, "按键背景颜色");
+            keyBgColor.SelectionChanged += (_, _) => UpdateCues();
+            AddLabeledOption(keySubRow, "背景", keyBgColor);
+
+            kRow.Children.Add(keySubRow);
+            soundEffectsStack.Children.Add(kRow);
         }
+
+        var exportOpts = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) };
         foreach (string value in new[] { "无进度", "底部进度条", "计时文字", "倒计时" }) progressStyle.Items.Add(value);
         progressStyle.SelectedIndex = 0;
-        progressStyle.MinHeight = 28;
-        progressStyle.Padding = new Thickness(8, 3, 24, 3);
+        progressStyle.MinHeight = 26;
+        progressStyle.Padding = new Thickness(8, 2, 24, 2);
         AutomationProperties.SetName(progressStyle, "显示进度");
-        progressStyle.SelectionChanged += (_, _) => UpdateCues();
-        AddLabeledOption(soundEffects, "显示进度", progressStyle);
+        AddLabeledOption(exportOpts, "显示进度", progressStyle);
+
+        foreach (var s in new[] { "小", "中", "大" }) progressSize.Items.Add(s);
+        progressSize.SelectedIndex = 1;
+        progressSize.MinHeight = 26;
+        progressSize.Padding = new Thickness(7, 2, 22, 2);
+        progressSize.IsEnabled = false;
+        AutomationProperties.SetName(progressSize, "进度样式大小");
+        progressSize.SelectionChanged += (_, _) => UpdateCues();
+        AddLabeledOption(exportOpts, "进度大小", progressSize);
+
+        foreach (var (lbl, _) in ProgressColors) progressColor.Items.Add(lbl);
+        progressColor.SelectedIndex = 0;
+        progressColor.MinHeight = 26;
+        progressColor.Padding = new Thickness(7, 2, 22, 2);
+        progressColor.IsEnabled = false;
+        AutomationProperties.SetName(progressColor, "进度高亮颜色");
+        progressColor.SelectionChanged += (_, _) => UpdateCues();
+        AddLabeledOption(exportOpts, "进度颜色", progressColor);
+
+        progressStyle.SelectionChanged += (_, _) =>
+        {
+            bool active = progressStyle.SelectedIndex > 0;
+            progressSize.IsEnabled = progressColor.IsEnabled = active;
+            UpdateCues();
+        };
 
         foreach (string value in new[] { "轻量", "标准", "高清" }) exportQuality.Items.Add(value);
-        exportQuality.SelectedIndex = 1;
-        exportQuality.MinHeight = 28;
-        exportQuality.Padding = new Thickness(8, 3, 24, 3);
+        exportQuality.SelectedIndex = Math.Clamp((int)clip.SourceQuality, 0, 2);
+        exportQuality.MinHeight = 26;
+        exportQuality.Padding = new Thickness(8, 2, 24, 2);
         AutomationProperties.SetName(exportQuality, "导出画质");
-        AddLabeledOption(soundEffects, "画质", exportQuality);
+        AddLabeledOption(exportOpts, "画质", exportQuality);
 
         hardwareAccel.Margin = new Thickness(0, 3, 12, 3);
+        loopPreview.Margin = new Thickness(0, 3, 12, 3);
         closeAfterExport.Margin = new Thickness(0, 3, 4, 3);
-        soundEffects.Children.Add(hardwareAccel);
-        soundEffects.Children.Add(closeAfterExport);
+        exportOpts.Children.Add(hardwareAccel);
+        exportOpts.Children.Add(loopPreview);
+        exportOpts.Children.Add(closeAfterExport);
+        soundEffectsStack.Children.Add(exportOpts);
+
         bool hasTrackOrCue = clip.Tracks?.Available == true || clip.Cues?.Length > 0;
         controls.Children.Add(new Expander
         {
             Header = "音轨、动效与导出选项",
             IsExpanded = hasTrackOrCue,
-            Content = soundEffects,
+            Content = soundEffectsStack,
             Margin = new Thickness(0, 0, 0, 8)
         });
 
@@ -302,6 +478,7 @@ internal sealed class RecordingPreview : Window
         format.SelectedIndex = 0;
         format.MinHeight = 30;
         format.Padding = new Thickness(9, 3, 24, 3);
+        format.SelectionChanged += (_, _) => loopPreview.IsChecked = format.SelectedIndex is 1 or 2;
         AutomationProperties.SetName(format, "导出格式");
         Add(actions, format);
         save.SetResourceReference(StyleProperty, "PrimaryButton");
@@ -311,13 +488,14 @@ internal sealed class RecordingPreview : Window
         quickSave.SetResourceReference(StyleProperty, "SecondaryButton");
         quickSave.MinHeight = 30;
         quickSave.Padding = new Thickness(11, 4, 11, 4);
-        quickSave.ToolTip = "直接保存至 视频\\YXRL（Ctrl+Shift+S）";
+        string quickTargetDesc = string.IsNullOrWhiteSpace(this.prefs.QuickSaveFolder) ? "视频\\YXRL" : this.prefs.QuickSaveFolder;
+        quickSave.ToolTip = $"直接保存至 {quickTargetDesc}（Ctrl+Shift+S）";
         AutomationProperties.SetName(quickSave, "快速保存");
         Add(actions, quickSave);
         copyFile.SetResourceReference(StyleProperty, "SecondaryButton");
         copyFile.MinHeight = 30;
         copyFile.Padding = new Thickness(11, 4, 11, 4);
-        copyFile.ToolTip = "导出文件并复制到剪贴板";
+        copyFile.ToolTip = "导出文件并复制到剪贴板（Ctrl+C）";
         AutomationProperties.SetName(copyFile, "复制文件");
         Add(actions, copyFile);
         openFolder.SetResourceReference(StyleProperty, "SecondaryButton");
@@ -356,6 +534,7 @@ internal sealed class RecordingPreview : Window
         cancel.Click += (_, _) => export?.Cancel();
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         SetStatus($"{clip.Width} × {clip.Height} px · {clip.Fps} 帧/秒" + (clip.HasAudio ? " · 有声音" : ""));
+        UpdateOutputSummary();
 
         video.MediaOpened += (_, _) =>
         {
@@ -366,7 +545,19 @@ internal sealed class RecordingPreview : Window
             SyncTracks(video.Position, false);
         };
         video.SizeChanged += (_, _) => UpdateCropPreview();
-        video.MediaEnded += (_, _) => PausePlayback();
+        video.MediaEnded += (_, _) =>
+        {
+            if (loopPreview.IsChecked == true && TryRange(out var start, out _))
+            {
+                video.Position = start;
+                video.Play();
+                SyncTracks(start, true);
+            }
+            else
+            {
+                PausePlayback();
+            }
+        };
         video.MediaFailed += (_, e) => SetStatus("Windows 无法预览此视频，可继续另存。 " + e.ErrorException.Message, true);
         timer.Tick += (_, _) =>
         {
@@ -377,8 +568,20 @@ internal sealed class RecordingPreview : Window
                 systemTrack?.Drift(video.Position);
                 microphoneTrack?.Drift(video.Position);
             }
-            if (TryRange(out _, out var end) && video.Position >= end)
-                PausePlayback();
+            if (TryRange(out var start, out var end) && video.Position >= end)
+            {
+                if (loopPreview.IsChecked == true)
+                {
+                    video.Position = start;
+                    SyncTracks(start, true);
+                    ReadPosition();
+                    UpdateCues();
+                }
+                else
+                {
+                    PausePlayback();
+                }
+            }
         };
         Loaded += (_, _) =>
         {
@@ -389,15 +592,47 @@ internal sealed class RecordingPreview : Window
         };
         PreviewKeyDown += async (_, e) =>
         {
-            if (e.Key == Key.S && Keyboard.Modifiers == ModifierKeys.Control)
+            var mods = Keyboard.Modifiers;
+            if (e.Key == Key.S && mods == ModifierKeys.Control)
             {
                 e.Handled = true;
                 await ExportWithDialog();
+                return;
             }
-            else if (e.Key == Key.S && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+            if (e.Key == Key.S && mods == (ModifierKeys.Control | ModifierKeys.Shift))
             {
                 e.Handled = true;
                 await QuickExport();
+                return;
+            }
+            if (Keyboard.FocusedElement is TextBox || format.IsDropDownOpen || speed.IsDropDownOpen ||
+                progressStyle.IsDropDownOpen || exportQuality.IsDropDownOpen)
+                return;
+            if (e.Key == Key.C && mods == ModifierKeys.Control)
+            {
+                e.Handled = true;
+                await CopyExportedFile();
+            }
+            else if (e.Key == Key.Space && mods == ModifierKeys.None && play.IsEnabled)
+            {
+                e.Handled = true;
+                TogglePlayback();
+            }
+            else if (e.Key is Key.Left or Key.Right && position.IsEnabled)
+            {
+                e.Handled = true;
+                double delta = (mods.HasFlag(ModifierKeys.Shift) ? 1.0 : 1.0 / clip.Fps) * (e.Key == Key.Left ? -1 : 1);
+                var target = TimeSpan.FromSeconds(Math.Clamp(position.Value + delta, 0, clip.Duration.TotalSeconds));
+                video.Position = target;
+                SyncTracks(target, playing);
+                ReadPosition();
+                UpdateCues();
+            }
+            else if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                if (export is not null) export.Cancel();
+                else Close();
             }
         };
         Closing += (_, e) =>
@@ -439,7 +674,7 @@ internal sealed class RecordingPreview : Window
 
     private static void AddField(WrapPanel panel, string label, Control input)
     {
-        var field = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+        var field = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
         var lbl = new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0) };
         lbl.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         field.Children.Add(lbl);
@@ -449,13 +684,36 @@ internal sealed class RecordingPreview : Window
 
     private static void AddLabeledOption(WrapPanel panel, string label, Control input)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 12, 3), VerticalAlignment = VerticalAlignment.Center };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 10, 2), VerticalAlignment = VerticalAlignment.Center };
         var lbl = new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
         lbl.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         row.Children.Add(lbl);
         row.Children.Add(input);
         panel.Children.Add(row);
     }
+
+    private CueStyleOptions BuildCueStyle() => new(
+        ShowLeft: mouseLeft.IsChecked == true,
+        ShowRight: mouseRight.IsChecked == true,
+        ShowMiddle: mouseMiddle.IsChecked == true,
+        ShowWheel: mouseWheel.IsChecked == true,
+        MouseSize: mouseSize.SelectedIndex switch { 0 => 0.75, 2 => 1.35, _ => 1.0 },
+        MouseSpeed: mouseSpeed.SelectedIndex switch { 0 => 0.7, 2 => 1.5, _ => 1.0 },
+        SimplifyMouse: simplifyMouse.IsChecked == true,
+        ShowCombo: keyCombo.IsChecked == true,
+        ShowOther: keyOther.IsChecked == true,
+        ShowModifier: keyModifier.IsChecked == true,
+        ShowChar: keyChar.IsChecked == true,
+        KeyDisplaySeconds: prefs.KeyDisplaySeconds,
+        MaxKeyHistory: prefs.KeyHistoryCount,
+        MaxCharMerge: prefs.MaxCharMerge,
+        KeySize: keySize.SelectedIndex switch { 0 => 0.8, 2 => 1.3, _ => 1.0 },
+        KeyBgRgb: KeyBgColors[Math.Clamp(keyBgColor.SelectedIndex, 0, KeyBgColors.Length - 1)].Rgb);
+
+    private ProgressStyleOptions BuildProgressOptions() => new(
+        SizeScale: progressSize.SelectedIndex switch { 0 => 0.8, 2 => 1.35, _ => 1.0 },
+        AccentRgb: ProgressColors[Math.Clamp(progressColor.SelectedIndex, 0, ProgressColors.Length - 1)].Rgb,
+        BgRgb: 0x101C2Cu);
 
     private bool TryEdits(out RecordingEdits edits)
     {
@@ -473,8 +731,19 @@ internal sealed class RecordingPreview : Window
             mouse.IsChecked == true, keys.IsChecked == true,
             (RecordingQuality)Math.Clamp(exportQuality.SelectedIndex, 0, 2),
             (RecordingProgressStyle)Math.Clamp(progressStyle.SelectedIndex, 0, 3),
-            hardwareAccel.IsChecked == true);
+            hardwareAccel.IsChecked == true,
+            BuildCueStyle(),
+            BuildProgressOptions());
         return true;
+    }
+
+    private void UpdateOutputSummary()
+    {
+        PixelRect cropRect = TryEdits(out var edits) ? edits.Crop : RecordingEdits.Whole(clip).Crop;
+        double spd = edits.Speed;
+        double spanSec = TryRange(out var from, out var to) ? (to - from).TotalSeconds : clip.Duration.TotalSeconds;
+        double outSec = spanSec / Math.Max(0.2, spd);
+        outputSummary.Text = $"输出 {cropRect.Width} × {cropRect.Height} px · {outSec:0.#}s" + (Math.Abs(spd - 1) > 0.01 ? $" ({spd:0.##}×)" : "");
     }
 
     private void UpdateCropPreview()
@@ -489,9 +758,10 @@ internal sealed class RecordingPreview : Window
             double x = (video.ActualWidth - clip.Width * scale) / 2, y = (video.ActualHeight - clip.Height * scale) / 2;
             var c = edits.Crop;
             var visible = new RectangleGeometry(new Rect(x + c.Left * scale, y + c.Top * scale, c.Width * scale, c.Height * scale));
-            video.Clip = cues.Clip = visible;
+            video.Clip = visible;
         }
         UpdateCues();
+        UpdateOutputSummary();
     }
 
     private void SyncTrimBar()
@@ -570,13 +840,20 @@ internal sealed class RecordingPreview : Window
     private void UpdateCues()
     {
         long posTicks = TimeSpan.FromSeconds(position.Value).Ticks;
-        cues.Set(posTicks, mouse.IsChecked == true, keys.IsChecked == true);
-        PixelRect cropRect = TryEdits(out var edits) ? edits.Crop : RecordingEdits.Whole(clip).Crop;
+        var hasEdits = TryEdits(out var edits);
+        PixelRect cropRect = hasEdits ? edits.Crop : RecordingEdits.Whole(clip).Crop;
+        var cueStyle = hasEdits ? edits.CueStyle! : BuildCueStyle();
+        var progOpts = hasEdits ? edits.ProgressOptions! : BuildProgressOptions();
+        cues.Set(posTicks, mouse.IsChecked == true, keys.IsChecked == true, cropRect, cueStyle);
         var style = (RecordingProgressStyle)Math.Clamp(progressStyle.SelectedIndex, 0, 3);
         if (TryRange(out var from, out var to))
-            progressOverlay.Set(clip.Width, clip.Height, cropRect, Math.Max(0, posTicks - from.Ticks), Math.Max(1, (to - from).Ticks), style);
+            progressOverlay.Set(clip.Width, clip.Height, cropRect,
+                edits.Time(Math.Max(0, posTicks - from.Ticks)),
+                Math.Max(1, edits.Time((to - from).Ticks)), style, progOpts);
         else
-            progressOverlay.Set(clip.Width, clip.Height, cropRect, posTicks, Math.Max(1, clip.Duration.Ticks), style);
+            progressOverlay.Set(clip.Width, clip.Height, cropRect,
+                edits.Time(posTicks),
+                Math.Max(1, edits.Time(clip.Duration.Ticks)), style, progOpts);
     }
 
     private bool TryRange(out TimeSpan from, out TimeSpan to)
@@ -613,7 +890,7 @@ internal sealed class RecordingPreview : Window
         if (export is not null)
             return;
         var kind = (RecordingFormat)format.SelectedIndex;
-        string target = RecordingWindow.UniqueQuickSavePath(kind.ToString().ToLowerInvariant());
+        string target = RecordingWindow.UniqueQuickSavePath(kind.ToString().ToLowerInvariant(), prefs.QuickSaveFolder, prefs.OverwriteQuickSave);
         await RunExport(kind, target, copyToClipboard: false);
     }
 
@@ -633,6 +910,12 @@ internal sealed class RecordingPreview : Window
             Clipboard.SetFileDropList(files);
             SetStatus($"已复制文件 {System.IO.Path.GetFileName(target)}，可直接粘贴");
             PruneExportCache(cacheDir, 10);
+            if (closeAfterExport.IsChecked == true)
+            {
+                saved = true;
+                forceClose = true;
+                Close();
+            }
         }
     }
 

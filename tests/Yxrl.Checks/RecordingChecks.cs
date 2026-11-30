@@ -87,10 +87,19 @@ internal static class RecordingChecks
 
     private static void VerifyEnhancements(string directory, RecordedClip clip, TimeSpan from, TimeSpan to)
     {
+        var (_, hwMessage) = Mp4Writer.TestHardwareAcceleration();
+        Check(!string.IsNullOrWhiteSpace(hwMessage), "硬件加速探测未返回有效状态文本");
+
         Check(Mp4Writer.ComputeBitrate(1280, 720, 30, RecordingQuality.Compact) <
             Mp4Writer.ComputeBitrate(1280, 720, 30, RecordingQuality.Standard) &&
             Mp4Writer.ComputeBitrate(1280, 720, 30, RecordingQuality.Standard) <
             Mp4Writer.ComputeBitrate(1280, 720, 30, RecordingQuality.High), "录屏三档导出码率递增");
+
+        // 同画质全长无特效导出走零重编码直通复制
+        var passthrough = Path.Combine(directory, "passthrough.mp4");
+        RecordingExport.Save(clip, passthrough, RecordingFormat.Mp4, TimeSpan.Zero, clip.Duration, CancellationToken.None,
+            edits: RecordingEdits.Whole(clip) with { Quality = clip.SourceQuality });
+        Check(File.ReadAllBytes(clip.Path).SequenceEqual(File.ReadAllBytes(passthrough)), "同画质无剪辑 MP4 应走零重编码直通");
 
         var slowFile = Path.Combine(directory, "slow-02x.mp4");
         var slowEdits = RecordingEdits.Whole(clip) with
@@ -105,6 +114,22 @@ internal static class RecordingChecks
             var slowFrames = reader.Samples(false, TimeSpan.FromMilliseconds(2600).Ticks).Where(s => s.IsVideo).ToArray();
             Check(slowFrames.Length == 8 && slowFrames.Last().Time >= TimeSpan.FromMilliseconds(2000).Ticks,
                 $"0.2x 慢放时序异常，共 {slowFrames.Length} 帧，末帧 {slowFrames.Last().Time}");
+        }
+
+        // 2x 倍速导出 + 倒计时与自定义进度色：输出时长减半、时序正常
+        var fastProgressFile = Path.Combine(directory, "fast-2x-progress.mp4");
+        RecordingExport.Save(clip, fastProgressFile, RecordingFormat.Mp4, from, to, CancellationToken.None,
+            edits: RecordingEdits.Whole(clip) with
+            {
+                Speed = 2.0,
+                ProgressStyle = RecordingProgressStyle.Countdown,
+                ProgressOptions = new ProgressStyleOptions(1.2, 0xF97316, 0x1E293B)
+            });
+        using (var reader = new ClipReader(clip with { Path = fastProgressFile, Fps = 32, Duration = TimeSpan.FromMilliseconds(260) }, false, 0))
+        {
+            var fastFrames = reader.Samples(false, TimeSpan.FromMilliseconds(260).Ticks).Where(s => s.IsVideo).ToArray();
+            Check(fastFrames.Length == 8 && fastFrames.Last().Time < TimeSpan.FromMilliseconds(250).Ticks,
+                $"2.0x 倍速进度导出时序异常，末帧 {fastFrames.LastOrDefault()?.Time}");
         }
 
         var croppedWithBar = RecordingEdits.Whole(clip) with
@@ -167,6 +192,74 @@ internal static class RecordingChecks
         Check(screenMirror[leftSample + 2] > 180 && screenMirror[rightSample] > 180, "镜像开启后摄像头左右未翻转");
         Check(screenNormal[leftSample] > 180 || screenNormal[(95 * sw + 140) * 4] > 180, "关闭镜像与大尺寸摄像头叠加位置异常");
 
+        // 摄像头旋转 90°/180°/270° 与自定义边框粗细/颜色（Small PiP: w=36, h=27, inset=4 => left=160, top=89）
+        var camSq = new byte[40 * 40 * 4];
+        for (int y = 0; y < 40; y++)
+            for (int x = 0; x < 40; x++)
+            {
+                int i = (y * 40 + x) * 4;
+                if (x < 20) camSq[i] = 240; // 左半纯蓝
+                else camSq[i + 2] = 240;    // 右半纯红
+                camSq[i + 3] = 255;
+            }
+        var screenRot90 = new byte[sw * sh * 4];
+        RecordingCamera.OverlayFrame(screenRot90, sw, sh, camSq, 40, 40,
+            new CameraOptions(null!, CameraCorner.BottomRight, false, Mirror: false, Size: CameraSize.Small, RotationDegrees: 90, BorderThickness: 3, BorderRgb: 0x2288EE));
+        // 顺时针 90°（且 Mirror:false）：源左半边旋转到画中画顶部，源右半边旋转到底部；inset=4, w=36, h=27 => left=160, top=89
+        int borderPx = (89 * sw + 161) * 4;
+        int topInterior = (94 * sw + 178) * 4;
+        int bottomInterior = (111 * sw + 178) * 4;
+        Check(screenRot90[borderPx] == 0xEE && screenRot90[borderPx + 1] == 0x88 && screenRot90[borderPx + 2] == 0x22,
+            "摄像头自定义边框粗细或颜色未正确绘制");
+        Check(screenRot90[topInterior] > 180 && screenRot90[bottomInterior + 2] > 180,
+            "摄像头顺时针旋转 90° 后像素方向异常");
+
+        // 按键分类、连写字符合并、多胶囊历史与防叠圈验证
+        Check(RecordingInput.Classify('A', false, false, false, false, false) is null &&
+            RecordingInput.Classify('A', false, false, false, false, true) == (CueKind.KeyChar, "a") &&
+            RecordingInput.Classify(0x0D, false, false, false, false, false) == (CueKind.KeyOther, "Enter") &&
+            RecordingInput.Classify('T', true, false, false, false, false) == (CueKind.Shortcut, "Ctrl+T"),
+            "按键分类规则异常");
+        var keyTimeline = new CueTimeline([
+            new(1_000_000, CueKind.Left, 20, 20),
+            new(2_000_000, CueKind.Left, 45, 45),
+            new(3_000_000, CueKind.Shortcut, 0, 0, "Ctrl+T"),
+            new(4_000_000, CueKind.KeyChar, 0, 0, "y"),
+            new(5_000_000, CueKind.KeyChar, 0, 0, "x"),
+            new(6_000_000, CueKind.KeyChar, 0, 0, "r"),
+            new(7_000_000, CueKind.KeyOther, 0, 0, "Enter")
+        ]);
+        Check(keyTimeline.VisibleMouse(3_000_000, true, new CueStyleOptions(SimplifyMouse: true)).Count == 1 &&
+            keyTimeline.VisibleMouse(3_000_000, true, new CueStyleOptions(SimplifyMouse: false)).Count == 2,
+            "SimplifyMouse 连续波纹去叠圈异常");
+        var mergedKeys = keyTimeline.VisibleKeys(10_000_000, true, new CueStyleOptions(ShowChar: true, MaxKeyHistory: 2, MaxCharMerge: 5));
+        Check(mergedKeys.Count == 2 && mergedKeys[0].Label == "yxr" && mergedKeys[1].Label == "Enter",
+            "连写字符合并或多胶囊历史截取异常");
+
+        // 裁剪画面后键鼠按键 HUD 应在裁剪框内部底部居中绘制，不被切出画外
+        var keyedClip = clip with { Cues = [new(1_000_000, CueKind.Shortcut, 0, 0, "Ctrl+K")] };
+        var cropKeyFile = Path.Combine(directory, "cropped-keys.mp4");
+        RecordingExport.Save(keyedClip, cropKeyFile, RecordingFormat.Mp4, from, to, CancellationToken.None,
+            edits: new RecordingEdits(new(16, 10, 96, 74), 1, MouseCues: false, KeyCues: true,
+                CueStyle: new CueStyleOptions(KeyBgRgb: 0x334155)));
+        using (var reader = new ClipReader(keyedClip with { Path = cropKeyFile, Width = 80, Height = 64, Duration = to - from }, false, 0))
+        {
+            var croppedFirst = reader.Samples(false, (to - from).Ticks).First(s => s.IsVideo).Data;
+            int bottomCenterStart = ((64 - 16) * 80 + 25) * 4;
+            bool drewHudInCrop = false;
+            for (int y = 40; y < 62 && !drewHudInCrop; y++)
+                for (int x = 20; x < 60; x++)
+                {
+                    int idx = (y * 80 + x) * 4;
+                    if (croppedFirst[idx] < 160 && croppedFirst[idx + 2] > 20)
+                    {
+                        drewHudInCrop = true;
+                        break;
+                    }
+                }
+            Check(drewHudInCrop && bottomCenterStart > 0, "裁剪画面后未在输出底边内部绘出按键胶囊");
+        }
+
         var quickDir = Path.Combine(directory, "quick-paths");
         Directory.CreateDirectory(quickDir);
         var q1 = RecordingWindow.UniqueQuickSavePath("mp4", quickDir);
@@ -221,6 +314,20 @@ internal static class RecordingChecks
                 "系统声音半音量、麦克风静音后独立混音");
             var original = samples.First(s => s.IsVideo).Data;
             Check(original.Where((value, i) => i % 4 == 0 && value > 90).Count() > 20, "合成后的键鼠动画画面");
+        }
+        // 无键鼠特效 + 同画质 + 有独立音轨：应走零重编码视频直通 + 独立双轨 AAC 混音重封装
+        var remuxOut = Path.Combine(directory, "remux-audio.mp4");
+        var remuxClip = clip with { Cues = null };
+        RecordingExport.Save(remuxClip, remuxOut, RecordingFormat.Mp4, TimeSpan.Zero, remuxClip.Duration, CancellationToken.None,
+            edits: RecordingEdits.Whole(remuxClip) with { Quality = remuxClip.SourceQuality, Mix = new(0.6, 0.25) });
+        using (var reader = new ClipReader(remuxClip with { Path = remuxOut }, true, 0))
+        {
+            var samples = reader.Samples(true, wholeTime).ToList();
+            var video = samples.Where(s => s.IsVideo).ToList();
+            var audio = samples.Where(s => !s.IsVideo).SelectMany(s => s.Data).ToArray();
+            Check(video.Count == 24 && video.First().Data[2] > 150 && video.Last().Data[1] > 150, "无损重封装后视频帧或像素丢失");
+            Check(ToneLevel(audio, 510, 0, .8) is > 4000 and < 5600 && ToneLevel(audio, 930, 0, .8) is > 1400 and < 2600,
+                "重封装双轨独立混音比例异常");
         }
         session.Delete();
         Check(!RecordingSession.Recoverable(root).Any(), "显式删除后的恢复目录");

@@ -39,7 +39,8 @@ internal sealed class ShotHotkeys : IDisposable
             {
                 ShotAction.Start,
                 ShotAction.Clipboard,
-                ShotAction.RestorePin
+                ShotAction.RestorePin,
+                ShotAction.PauseRecord
             })
                 if (ShotChord.TryParse(options.Shortcuts[action], out var k))
                     wanted.Add(k, action);

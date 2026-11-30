@@ -393,16 +393,35 @@
   background: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
+.shot-video-keys {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  pointer-events: none;
+  z-index: 3;
+}
 .shot-video-key,
 .shot-video-camera {
-  position: absolute;
   padding: 5px 8px;
   color: #fff;
   background: #172c42;
   border-radius: 5px;
 }
-.shot-video-key { bottom: 10px; left: 50%; transform: translateX(-50%); }
+.shot-video-key {
+  position: static;
+  transform: none;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 28%);
+}
 .shot-video-camera {
+  position: absolute;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -424,6 +443,9 @@
 .shot-video-camera.round { aspect-ratio: 1; border-radius: 50%; }
 .shot-video-camera.mirrored { background: linear-gradient(230deg, #245a76, #1d3247); }
 .shot-video-camera.mirrored::after { content: " · 镜像"; font-size: 11px; opacity: 0.85; }
+.shot-video-camera[data-rotate="90"] { width: 21%; right: 16px; bottom: 20px; transform: rotate(90deg); }
+.shot-video-camera[data-rotate="180"] { transform: rotate(180deg); }
+.shot-video-camera[data-rotate="270"] { width: 21%; right: 16px; bottom: 20px; transform: rotate(270deg); }
 .shot-video-annotations {
   position: absolute;
   inset: 0;
@@ -583,8 +605,14 @@
   color: var(--text);
   font-size: 12px;
 }
-.shot-camera-fields {
+.shot-camera-fields,
+.shot-key-fields,
+.shot-quick-fields {
   width: 100%;
+}
+.shot-quick-note {
+  font-size: 11.5px;
+  color: var(--muted);
 }
 .shot-video-trim {
   display: flex;
@@ -666,6 +694,25 @@
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.shot-cue-subrow {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.shot-cue-subrow select,
+.shot-video-mixer select {
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--panel-border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+}
 .shot-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -724,11 +771,20 @@
   color: var(--danger, #b42d37);
 }
 .shot-scroll-stage {
+  position: relative;
   margin: 9px 0;
   padding: 6px;
   border-radius: 9px;
   border: 1px solid var(--line);
   background: var(--card, var(--subtle));
+}
+.shot-scroll-green {
+  position: absolute;
+  inset: 6px;
+  border: 2px solid #22c55e;
+  border-radius: 6px;
+  pointer-events: none;
+  z-index: 2;
 }
 .shot-scroll-source {
   max-height: 27vh;
@@ -1144,6 +1200,30 @@
   grid-template-columns: 1fr 1fr;
   gap: 8px 12px;
 }
+.shot-rec-pref-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+}
+.shot-rec-pref-nums {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 10px;
+  margin-bottom: 8px;
+}
+.shot-rec-pref-nums .field select,
+.shot-api-grid .field select {
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--panel-border);
+  background: var(--paper);
+  color: var(--text);
+  font-size: 12.5px;
+}
 .shot-api-grid .span-2 {
   grid-column: 1 / -1;
 }
@@ -1264,7 +1344,9 @@
   .shot-columns {
     flex-direction: column;
   }
-  .shot-api-grid {
+  .shot-api-grid,
+  .shot-rec-pref-grid,
+  .shot-rec-pref-nums {
     grid-template-columns: 1fr;
   }
   .shot-original-stage img {

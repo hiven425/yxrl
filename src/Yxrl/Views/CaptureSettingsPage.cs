@@ -1,12 +1,16 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using Microsoft.Win32;
 using Yxrl.Capture;
 
 namespace Yxrl.Views;
@@ -15,6 +19,18 @@ internal sealed class CaptureSettingsPage : StackPanel
 {
     public const int Section = 3;
     private readonly CheckBox enabled = new() { Content = "启用截图工具" };
+    private readonly CheckBox recHardwareAccel = new() { Content = "默认开启硬件加速" },
+        recCloseAfterExport = new() { Content = "导出后关闭回放窗口" },
+        recHideToolbar = new() { Content = "录制时控制条免入画" },
+        recSimplifyMouse = new() { Content = "简化连续鼠标波纹" },
+        recCaptureChars = new() { Content = "采集普通字符键" },
+        longAutoCrop = new() { Content = "长截图回滚自动裁剪" },
+        longRespondShortcuts = new() { Content = "长截图响应单键快捷键" };
+    private readonly ComboBox recKeyHistory = new(), recKeyDuration = new(), recMaxMerge = new(), recConflict = new();
+    private readonly TextBox recQuickFolder = new() { ToolTip = "留空默认保存至系统 视频\\YXRL 目录" };
+    private readonly Button testHwButton = new() { Content = "测试硬件加速", Padding = new Thickness(10, 3, 10, 3), MinHeight = 27, FontSize = 12 };
+    private readonly TextBlock hwStatus = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Border hwStatusPill = new() { CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 5, 10, 5), Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
     private readonly TextBox address = new(), model = new();
     private readonly ComboBox target = new() { IsEditable = true };
     private readonly PasswordBox password = new();
@@ -35,7 +51,21 @@ internal sealed class CaptureSettingsPage : StackPanel
     public CaptureOptions Options => new()
     {
         Enabled = enabled.IsChecked == true,
-        Shortcuts = keys
+        Shortcuts = keys,
+        Recording = new RecordingPreferences(
+            HardwareAcceleration: recHardwareAccel.IsChecked == true,
+            CloseAfterExport: recCloseAfterExport.IsChecked == true,
+            HideToolbarWhenRecording: recHideToolbar.IsChecked == true,
+            SimplifyMouseAnimation: recSimplifyMouse.IsChecked == true,
+            KeyHistoryCount: recKeyHistory.SelectedItem is int kh ? kh : 5,
+            KeyDisplaySeconds: recKeyDuration.SelectedItem is int kd ? kd : 2,
+            MaxCharMerge: recMaxMerge.SelectedItem is int mm ? mm : 5,
+            CaptureCharKeys: recCaptureChars.IsChecked == true,
+            QuickSaveFolder: recQuickFolder.Text.Trim(),
+            OverwriteQuickSave: recConflict.SelectedIndex == 1),
+        LongShot = new LongShotPreferences(
+            AutoCropOnReverse: longAutoCrop.IsChecked == true,
+            RespondShortcuts: longRespondShortcuts.IsChecked == true)
     };
     public TranslationOptions Translation => new(address.Text.Trim(), model.Text.Trim(), target.Text.Trim());
     public string? EditedSecret => clearSecret.IsChecked == true ? "" : password.Password.Length == 0 ? null : password.Password;
@@ -165,7 +195,7 @@ internal sealed class CaptureSettingsPage : StackPanel
 
             var labelPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             labelPanel.Children.Add(new TextBlock { Text = CaptureOptions.Label(action), FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
-            bool isGlobal = action is ShotAction.Start or ShotAction.Clipboard or ShotAction.RestorePin;
+            bool isGlobal = action is ShotAction.Start or ShotAction.Clipboard or ShotAction.RestorePin or ShotAction.PauseRecord;
             labelPanel.Children.Add(Badge(isGlobal ? "全局" : "工具内", isGlobal));
             row.Children.Add(labelPanel);
             itemStack.Children.Add(row);
@@ -194,7 +224,102 @@ internal sealed class CaptureSettingsPage : StackPanel
         keyStack.Children.Add(feedback);
         Children.Add(Card(keyStack));
 
-        // Card 3: Translation API (compact two-column form)
+        // Card 3: Recording & Long-screenshot defaults
+        var recStack = new StackPanel();
+        var recHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        testHwButton.SetResourceReference(StyleProperty, "SecondaryButton");
+        AutomationProperties.SetName(testHwButton, "测试硬件加速");
+        testHwButton.Click += async (_, _) => await TestHardwareAccelAsync();
+        DockPanel.SetDock(testHwButton, Dock.Right);
+        recHeader.Children.Add(testHwButton);
+        recHeader.Children.Add(SectionTitle("录屏与长截图", margin: new Thickness(0)));
+        recStack.Children.Add(recHeader);
+        recStack.Children.Add(Muted("配置录屏编码、按键提示、快速保存目录与长截图默认行为，点击「应用设置」生效。"));
+
+        var recToggles = new UniformGrid { Columns = 2, Margin = new Thickness(0, 4, 0, 6) };
+        foreach (var cb in new[]
+        {
+            recHardwareAccel, recCloseAfterExport, recHideToolbar, recSimplifyMouse,
+            recCaptureChars, longAutoCrop, longRespondShortcuts
+        })
+        {
+            cb.Margin = new Thickness(0, 3, 10, 3);
+            recToggles.Children.Add(cb);
+        }
+        recStack.Children.Add(recToggles);
+
+        for (int n = 1; n <= 10; n++)
+        {
+            recKeyHistory.Items.Add(n);
+            recKeyDuration.Items.Add(n);
+        }
+        foreach (int n in new[] { 1, 2, 3, 5, 8, 10, 15, 20, 30, 50 })
+            recMaxMerge.Items.Add(n);
+        foreach (string label in new[] { "添加数字后缀", "覆盖同名文件" })
+            recConflict.Items.Add(label);
+
+        var recGrid = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+        for (int c = 0; c < 3; c++)
+            recGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var recCombos = new[]
+        {
+            ("按键历史条数", recKeyHistory),
+            ("按键显示秒数", recKeyDuration),
+            ("连续字符合并", recMaxMerge)
+        };
+        for (int c = 0; c < recCombos.Length; c++)
+        {
+            var (lblText, combo) = recCombos[c];
+            var col = new StackPanel { Margin = new Thickness(0, 0, c < 2 ? 10 : 0, 0) };
+            Field(col, lblText, combo, topMargin: 0);
+            Grid.SetColumn(col, c);
+            recGrid.Children.Add(col);
+        }
+        recStack.Children.Add(recGrid);
+
+        var quickRow = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var chooseDir = new Button { Content = "选择目录", MinHeight = 29, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(6, 0, 0, 0) };
+        var openDir = new Button { Content = "打开目录", MinHeight = 29, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(6, 0, 0, 0) };
+        chooseDir.SetResourceReference(StyleProperty, "SecondaryButton");
+        openDir.SetResourceReference(StyleProperty, "SecondaryButton");
+        AutomationProperties.SetName(chooseDir, "选择快速保存目录");
+        AutomationProperties.SetName(openDir, "打开快速保存目录");
+        chooseDir.Click += (_, _) =>
+        {
+            var dialog = new OpenFolderDialog { Title = "选择快速保存目录" };
+            if (!string.IsNullOrWhiteSpace(recQuickFolder.Text) && Directory.Exists(recQuickFolder.Text.Trim()))
+                dialog.InitialDirectory = recQuickFolder.Text.Trim();
+            if (dialog.ShowDialog(Window.GetWindow(this)) == true)
+                recQuickFolder.Text = dialog.FolderName;
+        };
+        openDir.Click += (_, _) => OpenQuickFolder();
+        DockPanel.SetDock(openDir, Dock.Right);
+        DockPanel.SetDock(chooseDir, Dock.Right);
+        quickRow.Children.Add(openDir);
+        quickRow.Children.Add(chooseDir);
+        AutomationProperties.SetName(recQuickFolder, "快速保存目录");
+        quickRow.Children.Add(recQuickFolder);
+
+        var folderTitle = new TextBlock { Text = "快速保存目录（留空默认保存至 视频\\YXRL）", FontSize = 12, Margin = new Thickness(0, 8, 0, 4) };
+        folderTitle.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        recStack.Children.Add(folderTitle);
+        recStack.Children.Add(quickRow);
+
+        var conflictWrap = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var conflictLbl = new TextBlock { Text = "文件重名时", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        conflictLbl.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        AutomationProperties.SetName(recConflict, "快速保存文件重名处理");
+        recConflict.MinWidth = 140;
+        conflictWrap.Children.Add(conflictLbl);
+        conflictWrap.Children.Add(recConflict);
+        recStack.Children.Add(conflictWrap);
+
+        hwStatus.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        hwStatusPill.Child = hwStatus;
+        recStack.Children.Add(hwStatusPill);
+        Children.Add(Card(recStack));
+
+        // Card 4: Translation API (compact two-column form)
         var trStack = new StackPanel();
         var trHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
         var presetsPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -252,6 +377,58 @@ internal sealed class CaptureSettingsPage : StackPanel
                 testCancel?.Cancel();
             }
         };
+    }
+
+    private void OpenQuickFolder()
+    {
+        string targetDir = recQuickFolder.Text.Trim();
+        if (string.IsNullOrWhiteSpace(targetDir))
+        {
+            string baseDir = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+            if (string.IsNullOrWhiteSpace(baseDir))
+                baseDir = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            targetDir = Path.Combine(baseDir, "YXRL");
+        }
+        try
+        {
+            if (!Directory.Exists(targetDir))
+            {
+                SetHwFeedback($"目录尚不存在：{targetDir}", "Card", "Muted");
+                return;
+            }
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{targetDir}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is Win32Exception or IOException)
+        {
+            SetHwFeedback("无法打开目录：" + ex.Message, "RestFill", "Danger");
+        }
+    }
+
+    private async Task TestHardwareAccelAsync()
+    {
+        testHwButton.IsEnabled = false;
+        SetHwFeedback("正在检测本机显卡 H.264 编码器…", "Card", "Muted");
+        try
+        {
+            var (available, message) = await Task.Run(Mp4Writer.TestHardwareAcceleration);
+            SetHwFeedback(message, available ? "WorkFill" : "Card", available ? "Positive" : "Muted");
+        }
+        catch (Exception ex) when (ex is COMException or ExternalException or IOException)
+        {
+            SetHwFeedback("检测硬件加速失败：" + ex.Message, "RestFill", "Danger");
+        }
+        finally
+        {
+            testHwButton.IsEnabled = true;
+        }
+    }
+
+    private void SetHwFeedback(string text, string backgroundKey, string foregroundKey)
+    {
+        hwStatus.Text = text;
+        hwStatus.SetResourceReference(TextBlock.ForegroundProperty, foregroundKey);
+        hwStatusPill.SetResourceReference(Border.BackgroundProperty, backgroundKey);
+        hwStatusPill.Visibility = Visibility.Visible;
     }
 
     private Button PresetChip(string title, string url, string defaultModel)
@@ -342,9 +519,31 @@ internal sealed class CaptureSettingsPage : StackPanel
         testCancel?.Cancel();
         testStatus.Text = "";
         testStatusPill.Visibility = Visibility.Collapsed;
+        hwStatus.Text = "";
+        hwStatusPill.Visibility = Visibility.Collapsed;
         tools = runtime;
         enabled.IsChecked = settings.Capture.Enabled;
         keys = settings.Capture.Shortcuts;
+
+        var rec = settings.Capture.Recording;
+        recHardwareAccel.IsChecked = rec.HardwareAcceleration;
+        recCloseAfterExport.IsChecked = rec.CloseAfterExport;
+        recHideToolbar.IsChecked = rec.HideToolbarWhenRecording;
+        recSimplifyMouse.IsChecked = rec.SimplifyMouseAnimation;
+        recCaptureChars.IsChecked = rec.CaptureCharKeys;
+        recKeyHistory.SelectedItem = Math.Clamp(rec.KeyHistoryCount, 1, 10);
+        recKeyDuration.SelectedItem = Math.Clamp(rec.KeyDisplaySeconds, 1, 10);
+        int merge = Math.Clamp(rec.MaxCharMerge, 1, 50);
+        if (!recMaxMerge.Items.Contains(merge))
+            recMaxMerge.Items.Add(merge);
+        recMaxMerge.SelectedItem = merge;
+        recQuickFolder.Text = rec.QuickSaveFolder;
+        recConflict.SelectedIndex = rec.OverwriteQuickSave ? 1 : 0;
+
+        var ls = settings.Capture.LongShot;
+        longAutoCrop.IsChecked = ls.AutoCropOnReverse;
+        longRespondShortcuts.IsChecked = ls.RespondShortcuts;
+
         address.Text = settings.Translation.BaseUrl;
         model.Text = settings.Translation.Model;
         target.Text = settings.Translation.TargetLanguage;

@@ -1,3 +1,4 @@
+using System.IO;
 using System.Text.Json;
 using System.Windows.Input;
 
@@ -15,12 +16,13 @@ internal enum ShotAction
     RestorePin,
     Document,
     Table,
-    Formula
+    Formula,
+    PauseRecord
 }
 
 internal sealed record ShotShortcuts(string Start = "Ctrl+1", string Clipboard = "Ctrl+2", string Pin = "Ctrl+T", string Ocr = "Shift+C",
     string Translate = "Ctrl+Q", string Record = "G", string LongShot = "L", string RestorePin = "Ctrl+3",
-    string Document = "Shift+E", string Table = "Shift+Q", string Formula = "Shift+F")
+    string Document = "Shift+E", string Table = "Shift+Q", string Formula = "Shift+F", string PauseRecord = "")
 {
     public string this[ShotAction action] => action switch
     {
@@ -35,6 +37,7 @@ internal sealed record ShotShortcuts(string Start = "Ctrl+1", string Clipboard =
         ShotAction.Document => Document,
         ShotAction.Table => Table,
         ShotAction.Formula => Formula,
+        ShotAction.PauseRecord => PauseRecord,
         _ => throw new ArgumentOutOfRangeException(nameof(action))};
     public ShotShortcuts Bind(ShotAction action, string value) => action switch
     {
@@ -73,13 +76,47 @@ internal sealed record ShotShortcuts(string Start = "Ctrl+1", string Clipboard =
         ShotAction.Document => this with { Document = value },
         ShotAction.Table => this with { Table = value },
         ShotAction.Formula => this with { Formula = value },
+        ShotAction.PauseRecord => this with { PauseRecord = value },
         _ => throw new ArgumentOutOfRangeException(nameof(action))};
 }
+
+internal sealed record RecordingPreferences(
+    bool HardwareAcceleration = false,
+    bool CloseAfterExport = false,
+    bool HideToolbarWhenRecording = true,
+    bool SimplifyMouseAnimation = true,
+    int KeyHistoryCount = 5,
+    int KeyDisplaySeconds = 2,
+    int MaxCharMerge = 5,
+    bool CaptureCharKeys = false,
+    string QuickSaveFolder = "",
+    bool OverwriteQuickSave = false)
+{
+    public void Validate()
+    {
+        if (KeyHistoryCount is < 1 or > 10)
+            throw new FormatException("按键历史数量须在 1 至 10 之间。");
+        if (KeyDisplaySeconds is < 1 or > 10)
+            throw new FormatException("按键显示时间须在 1 至 10 秒之间。");
+        if (MaxCharMerge is < 1 or > 50)
+            throw new FormatException("连续字符合并上限须在 1 至 50 之间。");
+        if (QuickSaveFolder is null)
+            throw new JsonException("快速保存目录无效。");
+        if (!string.IsNullOrWhiteSpace(QuickSaveFolder) && QuickSaveFolder.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+            throw new FormatException("快速保存目录包含非法路径字符。");
+    }
+}
+
+internal sealed record LongShotPreferences(
+    bool AutoCropOnReverse = false,
+    bool RespondShortcuts = true);
 
 internal sealed record CaptureOptions
 {
     public bool Enabled { get; init; } = true;
     public ShotShortcuts Shortcuts { get; init; } = new();
+    public RecordingPreferences Recording { get; init; } = new();
+    public LongShotPreferences LongShot { get; init; } = new();
 
     public static string Label(ShotAction action) => action switch
     {
@@ -94,6 +131,7 @@ internal sealed record CaptureOptions
         ShotAction.Document => "文档识别",
         ShotAction.Table => "图片转表格",
         ShotAction.Formula => "公式识别",
+        ShotAction.PauseRecord => "暂停/继续录制",
         _ => throw new ArgumentOutOfRangeException(nameof(action))
     };
 
@@ -101,8 +139,9 @@ internal sealed record CaptureOptions
 
     public void Validate()
     {
-        if (Shortcuts is null)
-            throw new JsonException("缺少截图快捷键配置");
+        if (Shortcuts is null || Recording is null || LongShot is null)
+            throw new JsonException("缺少截图或录屏配置");
+        Recording.Validate();
         var used = new HashSet<ShotChord>();
         foreach (var action in Enum.GetValues<ShotAction>())
         {

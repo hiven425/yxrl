@@ -11,17 +11,18 @@ internal sealed class TrimRangeBar : FrameworkElement
 {
     private const double PadX = 8;
     private double total = 1, start, end = 1, playhead;
-    private int dragMode; // 0 = none, 1 = start, 2 = end
+    private int dragMode; // 0 = none, 1 = start, 2 = end, 3 = seek
     private int hoverMode;
 
     internal event Action<double, double, bool>? RangeChanged;
+    internal event Action<double>? SeekRequested;
 
     public TrimRangeBar()
     {
         Height = 22;
         MinWidth = 120;
         Focusable = false;
-        ToolTip = "拖动左右手柄剪裁开始与结束位置";
+        ToolTip = "拖动左右手柄剪裁起止位置，点击轨道跳转播放位置";
         AutomationProperties.SetName(this, "可视化剪辑范围");
     }
 
@@ -71,10 +72,15 @@ internal sealed class TrimRangeBar : FrameworkElement
                 start = Math.Clamp(val, 0, Math.Max(0, end - minGap));
                 RangeChanged?.Invoke(start, end, true);
             }
-            else
+            else if (dragMode == 2)
             {
                 end = Math.Clamp(val, Math.Min(total, start + minGap), total);
                 RangeChanged?.Invoke(start, end, false);
+            }
+            else if (dragMode == 3)
+            {
+                playhead = val;
+                SeekRequested?.Invoke(val);
             }
             InvalidateVisual();
             return;
@@ -83,7 +89,7 @@ internal sealed class TrimRangeBar : FrameworkElement
         if (nextHover != hoverMode)
         {
             hoverMode = nextHover;
-            Cursor = hoverMode != 0 ? Cursors.SizeWE : Cursors.Arrow;
+            Cursor = hoverMode != 0 ? Cursors.SizeWE : Cursors.Hand;
             InvalidateVisual();
         }
     }
@@ -102,9 +108,20 @@ internal sealed class TrimRangeBar : FrameworkElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
-        int hit = HitTestHandle(e.GetPosition(this));
+        var pos = e.GetPosition(this);
+        int hit = HitTestHandle(pos);
         if (hit == 0)
+        {
+            if (ActualWidth <= PadX * 2)
+                return;
+            e.Handled = true;
+            dragMode = 3;
+            playhead = XToValue(pos.X);
+            CaptureMouse();
+            SeekRequested?.Invoke(playhead);
+            InvalidateVisual();
             return;
+        }
         e.Handled = true;
         dragMode = hit;
         CaptureMouse();
@@ -160,13 +177,21 @@ internal sealed class TrimRangeBar : FrameworkElement
 
 internal sealed class CropOverlay : FrameworkElement
 {
+    private static readonly Brush HitSurface = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0));
     private int clipW = 1, clipH = 1;
     private PixelRect crop = new(0, 0, 1, 1);
     private string? activeEdge, hoverEdge;
     private PixelRect dragOrigin;
     private Point dragAnchor;
+    private bool pendingCenterClick, movedDuringDrag;
+
+    static CropOverlay()
+    {
+        HitSurface.Freeze();
+    }
 
     internal event Action<PixelRect>? CropChanged;
+    internal event Action? CenterClicked;
 
     public CropOverlay()
     {
@@ -181,6 +206,8 @@ internal sealed class CropOverlay : FrameworkElement
         crop = cropBounds;
         InvalidateVisual();
     }
+
+    private bool IsCropped => crop.Left > 0 || crop.Top > 0 || crop.Right < clipW || crop.Bottom < clipH;
 
     private (double Scale, double X0, double Y0, Rect VideoRect, Rect CropRect) Metrics()
     {
@@ -222,6 +249,7 @@ internal sealed class CropOverlay : FrameworkElement
         "w" or "e" => Cursors.SizeWE,
         "nw" or "se" => Cursors.SizeNWSE,
         "ne" or "sw" => Cursors.SizeNESW,
+        "move" => Cursors.SizeAll,
         _ => Cursors.Arrow
     };
 
@@ -235,8 +263,25 @@ internal sealed class CropOverlay : FrameworkElement
 
         if (activeEdge is not null && IsMouseCaptured)
         {
+            if ((p - dragAnchor).Length > 3)
+                movedDuringDrag = true;
             int dx = (int)Math.Round((p.X - dragAnchor.X) / m.Scale);
             int dy = (int)Math.Round((p.Y - dragAnchor.Y) / m.Scale);
+            if (activeEdge == "move")
+            {
+                int w = dragOrigin.Width, h = dragOrigin.Height;
+                int nl = Math.Clamp(dragOrigin.Left + dx, 0, Math.Max(0, clipW - w));
+                int nt = Math.Clamp(dragOrigin.Top + dy, 0, Math.Max(0, clipH - h));
+                var moved = new PixelRect(nl, nt, nl + w, nt + h);
+                if (moved != crop)
+                {
+                    crop = moved;
+                    InvalidateVisual();
+                    CropChanged?.Invoke(moved);
+                }
+                return;
+            }
+
             int minEdge = Math.Min(Mp4Writer.MinimumEdge, Math.Min(clipW, clipH));
             int l = dragOrigin.Left, t = dragOrigin.Top, r = dragOrigin.Right, b = dragOrigin.Bottom;
 
@@ -272,6 +317,8 @@ internal sealed class CropOverlay : FrameworkElement
         }
 
         string? hit = HitTestEdge(p, m.CropRect);
+        if (hit is null && IsCropped && m.CropRect.Contains(p))
+            hit = "move";
         if (hit != hoverEdge)
         {
             hoverEdge = hit;
@@ -299,26 +346,58 @@ internal sealed class CropOverlay : FrameworkElement
             return;
         var p = e.GetPosition(this);
         var hit = HitTestEdge(p, m.CropRect);
-        if (hit is null)
+        if (hit is not null)
+        {
+            e.Handled = true;
+            activeEdge = hit;
+            dragOrigin = crop;
+            dragAnchor = p;
+            movedDuringDrag = false;
+            pendingCenterClick = false;
+            CaptureMouse();
+            InvalidateVisual();
             return;
-        e.Handled = true;
-        activeEdge = hit;
-        dragOrigin = crop;
-        dragAnchor = p;
-        CaptureMouse();
-        InvalidateVisual();
+        }
+        if (IsCropped && m.CropRect.Contains(p))
+        {
+            e.Handled = true;
+            activeEdge = "move";
+            dragOrigin = crop;
+            dragAnchor = p;
+            movedDuringDrag = false;
+            pendingCenterClick = true;
+            CaptureMouse();
+            InvalidateVisual();
+            return;
+        }
+        if (m.VideoRect.Contains(p))
+        {
+            e.Handled = true;
+            pendingCenterClick = true;
+            dragAnchor = p;
+            movedDuringDrag = false;
+            CaptureMouse();
+        }
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
-        if (activeEdge is null)
-            return;
-        e.Handled = true;
+        var p = e.GetPosition(this);
+        bool wasClick = pendingCenterClick && !movedDuringDrag && (p - dragAnchor).Length <= 3;
+        bool hadCapture = activeEdge is not null || pendingCenterClick;
         activeEdge = null;
+        pendingCenterClick = false;
+        movedDuringDrag = false;
         if (IsMouseCaptured)
             ReleaseMouseCapture();
-        InvalidateVisual();
+        if (hadCapture)
+        {
+            e.Handled = true;
+            InvalidateVisual();
+        }
+        if (wasClick)
+            CenterClicked?.Invoke();
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -329,8 +408,9 @@ internal sealed class CropOverlay : FrameworkElement
         var v = m.VideoRect;
         var c = m.CropRect;
 
-        // Provide an invisible hit border near video edges while leaving center clicks unobstructed.
-        bool isCropped = crop.Left > 0 || crop.Top > 0 || crop.Right < clipW || crop.Bottom < clipH;
+        dc.DrawRectangle(HitSurface, null, v);
+
+        bool isCropped = IsCropped;
         if (isCropped)
         {
             var dim = new SolidColorBrush(Color.FromArgb(148, 8, 13, 20));
@@ -340,11 +420,6 @@ internal sealed class CropOverlay : FrameworkElement
             if (c.Left > v.Left) dc.DrawRectangle(dim, null, new Rect(v.Left, c.Top, c.Left - v.Left, c.Height));
             if (c.Right < v.Right) dc.DrawRectangle(dim, null, new Rect(c.Right, c.Top, v.Right - c.Right, c.Height));
         }
-
-        // Thin transparent perimeter stroke makes edge handles clickable even before cropping.
-        var hitEdgePen = new Pen(new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)), 14);
-        hitEdgePen.Freeze();
-        dc.DrawRectangle(null, hitEdgePen, c);
 
         var lineBrush = new SolidColorBrush(Color.FromArgb((byte)(isCropped || hoverEdge is not null || activeEdge is not null ? 235 : 115), 45, 156, 255));
         lineBrush.Freeze();
@@ -360,6 +435,21 @@ internal sealed class CropOverlay : FrameworkElement
         dc.DrawRoundedRectangle(gripBrush, gripPen, new Rect(c.Left + c.Width / 2 - 11, c.Bottom - 2, 22, 4), 2, 2);
         dc.DrawRoundedRectangle(gripBrush, gripPen, new Rect(c.Left - 2, c.Top + c.Height / 2 - 11, 4, 22), 2, 2);
         dc.DrawRoundedRectangle(gripBrush, gripPen, new Rect(c.Right - 2, c.Top + c.Height / 2 - 11, 4, 22), 2, 2);
+
+        if (activeEdge is not null)
+        {
+            var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            var typeface = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+            var text = new FormattedText($"{crop.Width} × {crop.Height} px", CultureInfo.CurrentUICulture,
+                FlowDirection.LeftToRight, typeface, 11.5, Brushes.White, dpi);
+            double pw = text.Width + 14, ph = text.Height + 6;
+            double px = Math.Clamp(c.Left + 8, v.Left + 4, Math.Max(v.Left + 4, v.Right - pw - 4));
+            double py = Math.Clamp(c.Top + 8, v.Top + 4, Math.Max(v.Top + 4, v.Bottom - ph - 4));
+            var badgeBg = new SolidColorBrush(Color.FromArgb(215, 16, 28, 44));
+            badgeBg.Freeze();
+            dc.DrawRoundedRectangle(badgeBg, null, new Rect(px, py, pw, ph), 5, 5);
+            dc.DrawText(text, new Point(px + 7, py + 3));
+        }
     }
 }
 
@@ -369,13 +459,15 @@ internal sealed class ProgressPreview : FrameworkElement
     private PixelRect crop = new(0, 0, 1, 1);
     private long elapsedTicks, totalTicks;
     private RecordingProgressStyle style = RecordingProgressStyle.None;
+    private ProgressStyleOptions options = new();
 
     public ProgressPreview()
     {
         IsHitTestVisible = false;
     }
 
-    public void Set(int clipWidth, int clipHeight, PixelRect cropRect, long elapsed, long total, RecordingProgressStyle progressStyle)
+    public void Set(int clipWidth, int clipHeight, PixelRect cropRect, long elapsed, long total,
+        RecordingProgressStyle progressStyle, ProgressStyleOptions? styleOptions = null)
     {
         clipW = Math.Max(1, clipWidth);
         clipH = Math.Max(1, clipHeight);
@@ -383,6 +475,7 @@ internal sealed class ProgressPreview : FrameworkElement
         elapsedTicks = elapsed;
         totalTicks = total;
         style = progressStyle;
+        options = styleOptions ?? new ProgressStyleOptions();
         InvalidateVisual();
     }
 
@@ -396,18 +489,24 @@ internal sealed class ProgressPreview : FrameworkElement
         double x0 = (ActualWidth - clipW * scale) / 2 + crop.Left * scale;
         double y0 = (ActualHeight - clipH * scale) / 2 + crop.Top * scale;
         double cw = crop.Width * scale, ch = crop.Height * scale;
+        double userScale = Math.Clamp(options.SizeScale, 0.6, 2.0);
+        var accentColor = Color.FromArgb(245, (byte)((options.AccentRgb >> 16) & 0xFF),
+            (byte)((options.AccentRgb >> 8) & 0xFF), (byte)(options.AccentRgb & 0xFF));
+        byte br = (byte)((options.BgRgb >> 16) & 0xFF);
+        byte bgc = (byte)((options.BgRgb >> 8) & 0xFF);
+        byte bb = (byte)(options.BgRgb & 0xFF);
 
         if (style == RecordingProgressStyle.Bar)
         {
-            double barH = Math.Clamp(Math.Round(crop.Height / 72.0), 3, 8) * scale;
+            double barH = Math.Clamp(Math.Round(crop.Height / 72.0 * userScale), 3, 14) * scale;
             double y = y0 + ch - barH;
-            var track = new SolidColorBrush(Color.FromArgb(175, 16, 26, 38));
+            var track = new SolidColorBrush(Color.FromArgb(175, br, bgc, bb));
             track.Freeze();
             dc.DrawRectangle(track, null, new Rect(x0, y, cw, barH));
             double fillW = cw * RecordingProgressPainter.ProgressFraction(elapsedTicks, totalTicks);
             if (fillW > 0.5)
             {
-                var fill = new SolidColorBrush(Color.FromArgb(245, 45, 156, 255));
+                var fill = new SolidColorBrush(accentColor);
                 fill.Freeze();
                 dc.DrawRectangle(fill, null, new Rect(x0, y, fillW, barH));
             }
@@ -418,14 +517,14 @@ internal sealed class ProgressPreview : FrameworkElement
                 ? Math.Clamp(elapsedTicks, 0, Math.Max(0, totalTicks))
                 : Math.Max(0, totalTicks - Math.Max(0, elapsedTicks));
             string label = RecordingProgressPainter.FormatClock(shown);
-            double unit = Math.Clamp(crop.Height / 360.0, 0.55, 2.4) * scale;
+            double unit = Math.Clamp(crop.Height / 360.0, 0.55, 2.4) * userScale * scale;
             var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
             var font = new Typeface(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
             var text = new FormattedText(label, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, font, 14 * unit, Brushes.White, dpi);
             double padX = 7 * unit, margin = 8 * unit, pillH = 22 * unit, pillW = text.Width + padX * 2;
             double x = Math.Max(x0 + 4 * unit, x0 + cw - pillW - margin);
             double y = Math.Max(y0 + 4 * unit, y0 + margin);
-            var bg = new SolidColorBrush(Color.FromArgb(214, 16, 28, 44));
+            var bg = new SolidColorBrush(Color.FromArgb(214, br, bgc, bb));
             bg.Freeze();
             dc.DrawRoundedRectangle(bg, null, new Rect(x, y, pillW, pillH), 5 * unit, 5 * unit);
             dc.DrawText(text, new Point(x + padX, y + (pillH - text.Height) / 2));

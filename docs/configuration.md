@@ -107,6 +107,27 @@
 | `{城市}`、`{天气}`、`{温度范围}`、`{美标AQI}` | 使用当前选中地点的天气快照，缺少某项数据时避免填入虚构数值。 |
 | `hh:ff:ss 星期W JJ` | 支持截图中的输入写法。YXRL 将 `hh`、`ff`、`W`、`JJ` 分别解释为两位小时、分钟、星期序字、当日节日及节气。与优效完整格式方言的逐项比对留在真机验收。 |
 
+### 截图、录屏与长截图设置
+
+字段保存在 `capture` 对象，`translation` 对象单独保存翻译接口地址、模型名与默认目标语言（可选密钥保留在当前用户的 Windows 凭据管理器，不写入 JSON）。
+
+| 分组与字段 | 默认值 | 说明与校验边界 |
+| --- | --- | --- |
+| `enabled` | `true` | 控制是否启用全局截图/贴图/恢复/暂停录制热键与月历底栏入口。 |
+| `shortcuts` | 见 [windows.md](windows.md) | 含 `start`（`Ctrl+1`）、`clipboard`（`Ctrl+2`）、`pin`（`Ctrl+T`）、`ocr`（`Shift+C`）、`translate`（`Ctrl+Q`）、`record`（`G`）、`longShot`（`L`）、`restorePin`（`Ctrl+3`）、`document`（`Shift+E`）、`table`（`Shift+Q`）、`formula`（`Shift+F`）与全局 `pauseRecord`（默认 `""`）。 |
+| `recording.hardwareAcceleration` | `false` | 控制条与回放窗的硬件加速默认开关，可在设置页点击「测试硬件加速」通过 Media Foundation MFT 实测可用性。 |
+| `recording.closeAfterExport` | `false` | 回放页导出或复制文件后是否自动关闭回放窗口（保留原素材需在未关闭时操作或从设置开关切换）。 |
+| `recording.hideToolbarWhenRecording` | `true` | 录制与定位时默认启用系统窗口排除捕获，避免控制条入画；仅关闭后允许控制条被录入画面。 |
+| `recording.simplifyMouseAnimation` | `true` | 是否合并同类连续鼠标事件以消除波纹叠圈。 |
+| `recording.keyHistoryCount` | `5`（1 至 10） | 底部按键提示区同时保留的胶囊数量上限。 |
+| `recording.keyDisplaySeconds` | `2`（1 至 10） | 单个按键胶囊在画面底部的保留显示时长（秒）。 |
+| `recording.maxCharMerge` | `5`（1 至 50） | 启用字符键采集时，连续输入字符合并为单个胶囊的最大字符数。 |
+| `recording.captureCharKeys` | `false` | 是否默认同时记录普通字符键（A-Z / 0-9 / 符号）。 |
+| `recording.quickSaveFolder` | `""` | 「快速保存 MP4」与回放「快存」目录；留空保存至当前用户系统 `视频\YXRL` 目录。 |
+| `recording.overwriteQuickSave` | `false` | 同秒同文件名冲突时选择添加数字后缀（`false`）或覆盖原文件（`true`）。 |
+| `longShot.autoCropOnReverse` | `false` | 检测到向回滚动匹配历史画面时是否自动截断多出尾部，或仅定位绿框指示位置。 |
+| `longShot.respondShortcuts` | `true` | 长截图窗口获得焦点时是否响应 `A`/`J`/`K`/`L`/`E` 等单键快捷操作。 |
+
 ## 节日与休班
 
 | 规则 | 用户填写 | 实例与边界 |
@@ -150,7 +171,21 @@
       { "id": "demo-reading", "kind": "dynamic", "name": "读书日", "alias": "阅读日", "month": 11, "nth": 4, "dayOfWeek": 4 }
     ]
   },
-  "weather": { "location": null, "directConnection": false }
+  "weather": { "location": null, "directConnection": false },
+  "capture": {
+    "enabled": true,
+    "shortcuts": {
+      "start": "Ctrl+1", "clipboard": "Ctrl+2", "pin": "Ctrl+T", "ocr": "Shift+C",
+      "translate": "Ctrl+Q", "record": "G", "longShot": "L", "restorePin": "Ctrl+3",
+      "document": "Shift+E", "table": "Shift+Q", "formula": "Shift+F", "pauseRecord": ""
+    },
+    "recording": {
+      "hardwareAcceleration": false, "closeAfterExport": false, "hideToolbarWhenRecording": true,
+      "simplifyMouseAnimation": true, "keyHistoryCount": 5, "keyDisplaySeconds": 2,
+      "maxCharMerge": 5, "captureCharKeys": false, "quickSaveFolder": "", "overwriteQuickSave": false
+    },
+    "longShot": { "autoCropOnReverse": false, "respondShortcuts": true }
+  }
 }
 ```
 
