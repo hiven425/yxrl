@@ -78,6 +78,12 @@ internal static class Native
     [DllImport("dwmapi")] private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
     [DllImport("dwmapi")] private static extern int DwmGetWindowAttribute(nint hwnd, int attribute, out PixelRect value, int size);
     [DllImport("dwmapi")] private static extern int DwmExtendFrameIntoClientArea(nint hwnd, ref Margins margins);
+    [DllImport("dwmapi")] private static extern int DwmFlush();
+    internal static void FlushDwm()
+    {
+        try { _ = DwmFlush(); }
+        catch (DllNotFoundException) { }
+    }
     internal static string ClassOf(nint hwnd) { var text = new StringBuilder(160); GetClassName(hwnd,text,text.Capacity); return text.ToString(); }
     internal static PixelRect VisibleRect(nint hwnd)
     {

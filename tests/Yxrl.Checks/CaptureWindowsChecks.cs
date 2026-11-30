@@ -6,6 +6,7 @@ using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
@@ -240,6 +241,7 @@ internal static class CaptureWindowsChecks
             if (liveScreen && args.Contains("--clipboard-pins"))
                 VerifyClipboardPins(app, tools, directory);
             VerifyRecordingFrameUi(directory);
+            VerifyRecognitionAutoClose(app, tools, fixture, image, liveScreen);
             VerifyCalendarMenu(store, tools);
             string source = liveScreen ? "真实 GDI 桌面" : "公开样例像素";
             Console.WriteLine($"{source} / Windows 选区 / 置顶贴图 / OCR，{selected.Width}×{selected.Height} px，DPI {Native.GetDpiForWindow(hwnd)}。");
@@ -808,6 +810,68 @@ internal static class CaptureWindowsChecks
             if (settings.IsVisible) settings.Close();
             month.Finish();
         }
+    }
+
+    private static void VerifyRecognitionAutoClose(Application app, CaptureTools tools, Window fixture, BitmapSource image, bool liveScreen)
+    {
+        foreach (var open in app.Windows.OfType<Window>().Where(w => w is TextToolWindow or RecognitionWindow).ToArray())
+            open.Close();
+        Pump(30);
+
+        // 也打开一个纯手工「粘贴文字翻译」窗，验证新截图/新识别不会误关手动输入窗口
+        tools.Invoke(ShotAction.Translate);
+        Pump(40);
+        var manual = app.Windows.OfType<TextToolWindow>().Single(w => !w.FromCapture);
+
+        Check(tools.Output(fixture, ImageAction.Ocr, new ShotDocument(image), null), "连续识别用例：打开第 1 个 OCR 窗失败");
+        Pump(40);
+        var ocr1 = app.Windows.OfType<TextToolWindow>().Single(w => w.FromCapture);
+
+        Check(tools.Output(fixture, ImageAction.Document, new ShotDocument(image), null), "连续识别用例：打开文档识别窗失败");
+        Pump(40);
+        var doc1 = app.Windows.OfType<RecognitionWindow>().Single();
+        Check(!ocr1.IsVisible && app.Windows.OfType<TextToolWindow>().All(w => !w.FromCapture),
+            "打开新识别窗口时应自动关闭先前未置顶的截图文字识别窗口");
+
+        Check(tools.Output(fixture, ImageAction.Ocr, new ShotDocument(image), null), "连续识别用例：打开第 2 个 OCR 窗失败");
+        Pump(40);
+        var ocr2 = app.Windows.OfType<TextToolWindow>().Single(w => w.FromCapture);
+        Check(!doc1.IsVisible && !app.Windows.OfType<RecognitionWindow>().Any(),
+            "打开新 OCR 窗口时应自动关闭先前的文档/表格/公式识别窗口");
+
+        // 置顶保留语义：手动点击「置顶」后保留对比；取消置顶再打开新识别或发起新截图时自动清理
+        var pinBtn = All<ToggleButton>(ocr2).Single(b => AutomationProperties.GetName(b) == "置顶");
+        pinBtn.IsChecked = true;
+        Check(ocr2.IsPinned, "置顶按钮应更新 TextToolWindow.IsPinned");
+
+        Check(tools.Output(fixture, ImageAction.Ocr, new ShotDocument(image), null), "连续识别用例：打开第 3 个 OCR 窗失败");
+        Pump(40);
+        var ocr3 = app.Windows.OfType<TextToolWindow>().Single(w => w.FromCapture && w != ocr2);
+        Check(ocr2.IsVisible && ocr3.IsVisible, "已置顶的识别结果窗口在打开新识别时不该被自动关闭");
+
+        pinBtn.IsChecked = false;
+        Check(tools.Output(fixture, ImageAction.Ocr, new ShotDocument(image), null), "连续识别用例：打开第 4 个 OCR 窗失败");
+        Pump(40);
+        var ocr4 = app.Windows.OfType<TextToolWindow>().Single(w => w.FromCapture);
+        Check(!ocr2.IsVisible && !ocr3.IsVisible && ocr4.IsVisible,
+            "取消置顶后打开新识别应自动关闭先前所有未置顶截图识别窗口");
+
+        if (liveScreen)
+        {
+            tools.Invoke(ShotAction.Start);
+            Pump(40);
+            Check(!ocr4.IsVisible, "按快捷键发起新一轮截图前应自动关闭未置顶识别窗口");
+            foreach (var sel in app.Windows.OfType<ShotWindow>().Where(w => w.Selecting).ToArray())
+                sel.Close();
+            Pump(30);
+        }
+        else if (ocr4.IsVisible)
+            ocr4.Close();
+
+        Check(manual.IsVisible, "纯手工打开的粘贴文字翻译窗口不应被自动关闭");
+        manual.Close();
+        Pump(30);
+        Console.WriteLine("通过：连续截图/识别自动关闭未置顶旧识别窗（保留手动翻译与已置顶对比窗）。");
     }
 
     private static T? Child<T>(DependencyObject node)

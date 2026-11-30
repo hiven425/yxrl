@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using Yxrl.Desktop;
 
@@ -83,6 +84,12 @@ internal sealed class CaptureTools : IDisposable
                         return;
                     }
 
+                    if (CloseCaptureRecognitionWindows())
+                    {
+                        Application.Current?.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+                        Native.FlushDwm();
+                        Native.FlushDwm();
+                    }
                     var frame = DesktopFrame.Freeze();
                     selection = new(this, new(frame.Image), frame, recordingSelection: action == ShotAction.Record);
                     Show(selection);
@@ -261,7 +268,11 @@ internal sealed class CaptureTools : IDisposable
         }
         scrolling = new ScrollWindow(area, image => Show(new ShotWindow(this, new ShotDocument(image))),
             Options.LongShot,
-            image => Show(new TextToolWindow(this, new ShotDocument(image), false)),
+            image =>
+            {
+                CloseCaptureRecognitionWindows();
+                Show(new TextToolWindow(this, new ShotDocument(image), false));
+            },
             Options.Recording.QuickSaveFolder,
             Options.Recording.OverwriteQuickSave);
         scrolling.Closed += (_, _) => scrolling = null;
@@ -330,11 +341,13 @@ internal sealed class CaptureTools : IDisposable
                     break;
                 case ImageAction.Ocr:
                 case ImageAction.Translate:
+                    CloseCaptureRecognitionWindows();
                     Show(new TextToolWindow(this, image, action == ImageAction.Translate));
                     break;
                 case ImageAction.Document:
                 case ImageAction.Table:
                 case ImageAction.Formula:
+                    CloseCaptureRecognitionWindows();
                     Show(new RecognitionWindow(recognitionModels, Ocr, image, action switch
                     {
                         ImageAction.Document => RecognitionKind.Document,
@@ -351,6 +364,26 @@ internal sealed class CaptureTools : IDisposable
             Feedback("截图操作失败。" + ex.Message);
             return false;
         }
+    }
+
+    private bool CloseCaptureRecognitionWindows()
+    {
+        bool closed = false;
+        foreach (var win in windows.ToArray())
+        {
+            if (win is TextToolWindow { FromCapture: true, IsPinned: false } or RecognitionWindow)
+            {
+                try
+                {
+                    win.Close();
+                    closed = true;
+                }
+                catch (InvalidOperationException)
+                {
+                }
+            }
+        }
+        return closed;
     }
 
     internal static void SavePng(ShotDocument image, string path)

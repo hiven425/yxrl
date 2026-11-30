@@ -220,6 +220,8 @@ internal sealed class TextToolWindow : Window
     private string formattedText = "";
     private bool busy, syncingSelection, micaEnabled;
     private int selectedLineCount;
+    internal bool FromCapture => ocrInput is not null;
+    internal bool IsPinned => pinTopmost.IsChecked == true;
 
     public TextToolWindow(CaptureTools tools, ShotDocument? image, bool translation)
     {

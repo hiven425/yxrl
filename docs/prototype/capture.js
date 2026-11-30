@@ -611,6 +611,10 @@ const CapturePreview = (function createPreview() {
   function start(pin = null) {
     if (!enabled) return announce("截图工具已关闭");
     if (editor) return;
+    if (!pin && panel && panel.dataset.pinned !== "true" && panel.querySelector(".shot-original")) {
+      panel.remove();
+      panel = null;
+    }
     const layer = element("section", "shot-editor", desk());
     layer.tabIndex = -1;
     layer.setAttribute("aria-label", "截图选区");
@@ -2291,6 +2295,14 @@ const CapturePreview = (function createPreview() {
       go("captureSettings");
       return;
     }
+    if (enabled && !editor) {
+      const globalId = ["start", "clipboard", "restorePin"].find((k) => keys[k] === chord);
+      if (globalId) {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        return execute(globalId, target);
+      }
+    }
     if (target.closest("input,textarea,select,[contenteditable=true]")) return;
     if (editor && !editor.pin && base === "Alt") {
       editor.loupe = true;
@@ -2316,7 +2328,7 @@ const CapturePreview = (function createPreview() {
       return videoAction("video-ann-done");
     }
     if (base === "Escape" && (editor || panel || menu || pin || recordingClip || scrollClip))
-      id = scrollClip ? "scroll-close" : recordingClip ? "video-close" : panel ? "close-panel" : menu ? "menu" : "close";
+      id = scrollClip ? "scroll-close" : recordingClip ? "video-close" : menu ? "menu" : editor ? "close" : panel ? "close-panel" : "close";
     if (!id && recordingClip && !target.closest("input,select,textarea")) {
       if (keys.pauseRecord && keys.pauseRecord === chord && ["live", "paused"].includes(recordingClip.stage) && !ev.repeat) {
         ev.preventDefault();
