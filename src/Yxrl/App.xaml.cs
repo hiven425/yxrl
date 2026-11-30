@@ -211,7 +211,7 @@ public partial class App : Application
             if(view is null) { view=new ClockOverlay(); overlays[a.Taskbar]=view; }
             if (recolor || !view.IsVisible)
                 view.Colorize(ClockOverlay.SampleBackground(a.Taskbar,placement.Bounds,placement.Visible,bar));
-            if (!view.IsVisible) {
+            if (!view.IsVisible || view.NeedsLayout(a)) {
                 text ??= ClockFormatter.Render(now,store.Current,calendar,weather.Read(store.Current.City));
                 view.Draw(a,text);
             }

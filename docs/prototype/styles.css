@@ -952,8 +952,17 @@ body:not([data-page="clock"]) .taskbar-calendar::after {
   max-width: 100%;
   white-space: normal;
 }
+#tray-clock.clock-single-rows > span,
+#tray-clock.clock-single-rows .clock-word {
+  white-space: pre;
+  max-width: none;
+  overflow-wrap: normal;
+}
 :root[data-width="narrow"] #tray-clock {
   width: 85px;
+}
+:root[data-width="wide"] #tray-clock {
+  width: 220px;
 }
 .editor-window {
   width: 420px;

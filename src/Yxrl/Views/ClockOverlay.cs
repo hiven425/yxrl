@@ -16,7 +16,7 @@ internal sealed class ClockOverlay : Window
     private readonly StackPanel stack = new() { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly nint handle;
     private PixelRect? placed, clip;
-    private Size lastTextArea;
+    private (int Width, int Height, uint Dpi) lastCapacity;
     private ClockText? lastText;
     public ClockOverlay()
     {
@@ -70,16 +70,28 @@ internal sealed class ClockOverlay : Window
     public void Colorize(Color color)
     {
         Background = new SolidColorBrush(color);
-        var ink = color.R * 0.299 + color.G * 0.587 + color.B * 0.114 > 150 ? Brushes.Black : Brushes.White;
+        static double Linear(byte channel)
+        {
+            double value = channel / 255.0;
+            return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+        }
+        double luminance = 0.2126 * Linear(color.R) + 0.7152 * Linear(color.G) + 0.0722 * Linear(color.B);
+        var ink = (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? Brushes.Black : Brushes.White;
         top.Foreground = bottom.Foreground = ink;
     }
+
+    public bool NeedsLayout(ClockAnchor anchor) => lastCapacity != Capacity(anchor);
+
+    private static (int Width, int Height, uint Dpi) Capacity(ClockAnchor anchor) =>
+        (anchor.Bounds.Width, anchor.Bounds.Height, anchor.Dpi);
+
     public void Draw(ClockAnchor anchor, ClockText value)
     {
+        if (!NeedsLayout(anchor) && lastText == value) return;
+        lastCapacity = Capacity(anchor);
+        lastText = value;
         var scale = anchor.Dpi / 96.0;
         var area = new Size(Math.Max(1,anchor.Bounds.Width / scale - 3),Math.Max(1,anchor.Bounds.Height / scale - 2));
-        if (lastTextArea == area && lastText == value) return;
-        lastTextArea = area;
-        lastText = value;
         string upper = value.Upper.Length == 0 && value.Lower.Length == 0 ? value.Time : value.Upper;
         string lower = value.Lower;
         AutomationProperties.SetName(top,upper);
@@ -89,27 +101,36 @@ internal sealed class ClockOverlay : Window
         stack.Width = area.Width;
         var typeface = new Typeface(FontFamily,FontStyles.Normal,FontWeights.Normal,FontStretches.Normal);
 
-        // Measure the actual wrapped text and keep the largest size that fits.
-        // The Viewbox also fits unusually long strings beyond the minimum font size.
-        bool Fits(double font)
+        double Width(string line, double font) => line.Length == 0 ? 0 : new FormattedText(line,
+            CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, typeface, font, Brushes.Black, scale)
+            .WidthIncludingTrailingWhitespace;
+
+        bool Fits(double font, bool wrap)
         {
-            double Width(string value) => new FormattedText(value,CultureInfo.CurrentUICulture,FlowDirection.LeftToRight,
-                typeface,font,Brushes.Black,scale).Width;
             TextElement.SetFontSize(stack,font);
-            top.Text = BreakAtSpaces(upper,area.Width,Width);
-            bottom.Text = BreakAtSpaces(lower,area.Width,Width);
+            top.TextWrapping = bottom.TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap;
+            top.Text = wrap ? BreakAtSpaces(upper,area.Width,line => Width(line,font)) : upper;
+            bottom.Text = wrap ? BreakAtSpaces(lower,area.Width,line => Width(line,font)) : lower;
             stack.Measure(new Size(area.Width,double.PositiveInfinity));
-            return stack.DesiredSize.Height <= area.Height;
+            return stack.DesiredSize.Height <= area.Height &&
+                (wrap || (Width(upper,font) <= area.Width && Width(lower,font) <= area.Width));
         }
+
+        // Keep both configured lines on one row each while they remain legible.
         var max = Math.Clamp(area.Height / 2.65,1,12.25);
-        if (Fits(max)) return;
-        double smallest = 1, largest = max;
+        const double twoLineMinimum = 10.5;
+        bool mayUseTwoLines = max >= twoLineMinimum &&
+            !upper.AsSpan().ContainsAny('\r','\n') && !lower.AsSpan().ContainsAny('\r','\n');
+        if (mayUseTwoLines && Fits(max,wrap:false)) return;
+        bool allowWrap = !mayUseTwoLines || !Fits(twoLineMinimum,wrap:false);
+        if (allowWrap && Fits(max,wrap:true)) return;
+        double smallest = allowWrap ? 1 : twoLineMinimum, largest = max;
         while (largest - smallest > 0.2) {
             var candidate = (smallest + largest) / 2;
-            if (Fits(candidate)) smallest = candidate;
+            if (Fits(candidate,allowWrap)) smallest = candidate;
             else largest = candidate;
         }
-        Fits(smallest);
+        Fits(smallest,allowWrap);
     }
     private static string BreakAtSpaces(string text, double width, Func<string,double> measure)
     {

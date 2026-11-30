@@ -49,7 +49,7 @@ flowchart LR
 
 用例先取本地历法与事项，生成可显示的月历。天气缓存可读时一起显示。选定城市后，气温和美标 AQI 并行刷新，各自在取得有效结果时更新界面和缓存。主源失败或等待满 3 秒时，本轮尚缺的数据共用一次备用查询。切换城市会取消旧请求，已经取得的结果保留在原城市。
 
-WPF 源码中，`Desktop/ClockLocator.cs` 在后台识别 Explorer 控件，`Desktop/ClockMouse.cs` 在独立消息线程处理已确认时钟边界内的左键。Windows 11 25H2 的部分系统按钮共用 UIA 类名，识别时还会检查原始树中的时间和日期文本。`Views/ClockOverlay.cs` 将格式器输出排进原时钟的可用宽高，根据实际折行后的高度选择字号。月历和日详情通过 `MonthViewModel` 与 `CalendarService` 查询日期。
+WPF 源码中，`Desktop/ClockLocator.cs` 在后台识别 Explorer 控件，`Desktop/ClockMouse.cs` 在独立消息线程处理已确认时钟边界内的左键。Windows 11 25H2 的部分系统按钮共用 UIA 类名，识别时还会检查原始树中的时间和日期文本。`Views/ClockOverlay.cs` 将格式器输出排进原时钟的可用宽高，优先保持上下各一行，空间不足时折行。Explorer 报告的宽高或 DPI 发生变化时，覆盖层随即重新排版。月历和日详情通过 `MonthViewModel` 与 `CalendarService` 查询日期。
 
 ## 点击系统时间
 

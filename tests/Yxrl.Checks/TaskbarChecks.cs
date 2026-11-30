@@ -1,4 +1,9 @@
 using Yxrl.Desktop;
+using Yxrl.Views;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Media;
 
 internal static class TaskbarChecks
 {
@@ -34,7 +39,57 @@ internal static class TaskbarChecks
         var updated = anchor with { Bounds = clock with { Left = 2925 } };
         var measured = new Discovery([updated],[],[],OtherClock:false,Retracted:false);
         Equal(updated,measured.MergeWith([anchor],[]).Single());
+        VerifyClockDisplay(anchor);
         Console.WriteLine("通过：任务栏收放保留原位、动画裁剪、DPI/布局失效和释放占位。");
+    }
+
+    private static void VerifyClockDisplay(ClockAnchor anchor)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            var clock = new ClockOverlay();
+            try
+            {
+                var stack = (StackPanel)((Viewbox)clock.Content).Child;
+                var top = (TextBlock)stack.Children[0];
+                var bottom = (TextBlock)stack.Children[1];
+                var text = new Yxrl.ClockText("15:16:17 周四", "11月26日 十月十八", "15:16:17");
+                clock.Draw(anchor, text);
+                Equal(TextWrapping.Wrap, bottom.TextWrapping);
+                Equal(text.Upper, top.Text.Replace('\n', ' '));
+                Equal(text.Lower, bottom.Text.Replace('\n', ' '));
+
+                var wider = anchor with { Bounds = anchor.Bounds with { Left = anchor.Bounds.Right - 214 } };
+                Equal(true, clock.NeedsLayout(wider));
+                clock.Draw(wider, text);
+                Equal(false, clock.NeedsLayout(wider));
+                Equal(TextWrapping.NoWrap, top.TextWrapping);
+                Equal(TextWrapping.NoWrap, bottom.TextWrapping);
+                Equal(12.25, TextElement.GetFontSize(stack));
+                Equal(text.Upper, top.Text);
+                Equal(text.Lower, bottom.Text);
+
+                var compact = new Yxrl.ClockText("15:16:17", "11月26日 周四", "15:16:17");
+                var compactAnchor = anchor with { Bounds = anchor.Bounds with { Left = anchor.Bounds.Right - 130 } };
+                clock.Draw(compactAnchor, compact);
+                Equal(TextWrapping.NoWrap, bottom.TextWrapping);
+                Equal(true, TextElement.GetFontSize(stack) >= 10.5);
+                Equal(compact.Lower, bottom.Text);
+
+                clock.Colorize(Color.FromRgb(128,128,128));
+                Equal(Colors.Black, ((SolidColorBrush)top.Foreground).Color);
+                clock.Colorize(Color.FromRgb(90,90,90));
+                Equal(Colors.White, ((SolidColorBrush)bottom.Foreground).Color);
+            }
+            catch (Exception error) { failure = error; }
+            finally { clock.Close(); }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+        Console.WriteLine("通过：双行优先、窄宽度保留全文、Explorer 宽度重排和亮暗背景文字对比。");
     }
 
     private static void Equal<T>(T expected, T actual)

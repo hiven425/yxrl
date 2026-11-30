@@ -204,18 +204,25 @@
     setLine(bottom, lines[1]);
     const css = getComputedStyle(tray);
     const height = tray.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom);
-    const fits = (size) => {
+    if (height <= 0) return;
+    const fits = (size, wrap) => {
+      tray.classList.toggle("clock-single-rows", !wrap);
       tray.style.setProperty("--clock-font-size", size + "px");
-      return top.getBoundingClientRect().height + bottom.getBoundingClientRect().height <= height;
+      return top.getBoundingClientRect().height + bottom.getBoundingClientRect().height <= height &&
+        (wrap || [top, bottom].every(line => line.scrollWidth <= line.clientWidth));
     };
-    if (height <= 0 || fits(13)) return;
-    let smallest = 1, largest = 13;
+    const twoLineMinimum = 10.5;
+    const allowTwoLines = !lines.some(line => /[\r\n]/.test(line));
+    if (allowTwoLines && fits(13, false)) return;
+    const wrap = !allowTwoLines || !fits(twoLineMinimum, false);
+    if (wrap && fits(13, true)) return;
+    let smallest = wrap ? 1 : twoLineMinimum, largest = 13;
     while (largest - smallest > 0.2) {
       const candidate = (smallest + largest) / 2;
-      if (fits(candidate)) smallest = candidate;
+      if (fits(candidate, wrap)) smallest = candidate;
       else largest = candidate;
     }
-    fits(smallest);
+    fits(smallest, wrap);
   }
   function updateClock() {
     const { stamp } = tick(),
@@ -618,7 +625,7 @@
             V.options({ system: "跟随系统", light: "浅色", dark: "深色" }, state.theme) +
             "</select></label>" +
             '<label class="field">时钟宽度<select id="mobile-clock-width">' +
-            V.options({ normal: "标准", narrow: "窄" }, state.width) +
+            V.options({ normal: "标准", narrow: "窄", wide: "加宽对照" }, state.width) +
             "</select></label>" +
             '<label class="field">天气状态<select id="mobile-network">' +
             V.options(
