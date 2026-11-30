@@ -243,6 +243,8 @@ internal static class CaptureWindowsChecks
             VerifyRecordingFrameUi(directory);
             VerifyRecognitionAutoClose(app, tools, fixture, image, liveScreen);
             VerifyOptimizedFlows(app, tools, store, fixture, image);
+            if (args.Contains("--recording"))
+                VerifyRecoveryWindow(directory);
             VerifyCalendarMenu(store, tools);
             string source = liveScreen ? "真实 GDI 桌面" : "公开样例像素";
             Console.WriteLine($"{source} / Windows 选区 / 置顶贴图 / OCR，{selected.Width}×{selected.Height} px，DPI {Native.GetDpiForWindow(hwnd)}。");
@@ -761,7 +763,9 @@ internal static class CaptureWindowsChecks
     {
         var calendar = new CalendarService(store);
         using var weather = new WeatherService(store.DirectoryPath);
-        var settings = new SettingsWindow(store, calendar, weather, tools, () => { }, () => { }, () => { });
+        int returns = 0;
+        SettingsWindow CreateSettings() => new(store, calendar, weather, tools, () => { }, () => returns++, () => { });
+        var settings = CreateSettings();
         var month = new CalendarWindow(store, calendar, weather, new ReminderStore(store.DirectoryPath),
             section => settings.Present(null, section), tools);
         try
@@ -796,6 +800,7 @@ internal static class CaptureWindowsChecks
             All<CheckBox>(page).Single(c => Equals(c.Content, "启用截图工具")).IsChecked = false;
             ((Button)settings.Page.FindName("ApplyButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Pump();
+            Check(!settings.IsVisible && returns == 1, "保存设置应关闭窗口并返回月历一次");
             var reopened = new SettingsStore(store.DirectoryPath);
             reopened.Load();
             Check(!reopened.Current.Capture.Enabled && reopened.Current.Capture.Shortcuts.Ocr == "" &&
@@ -804,7 +809,16 @@ internal static class CaptureWindowsChecks
                 "设置未保存停用的快捷键、总开关或录屏与长截图偏好");
             entry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(entry.ContextMenu.Items.OfType<MenuItem>().All(i => i.IsEnabled == (i.Tag is null)), "总开关与月历菜单不一致");
-            Console.WriteLine("通过：月历截图菜单、手动翻译入口、设置定位与停用后的文件读回。");
+            entry.ContextMenu.IsOpen = false;
+            settings = CreateSettings();
+            settings.Show();
+            settings.Close();
+            Check(returns == 2, "普通关闭设置应返回月历一次");
+            settings = CreateSettings();
+            settings.Show();
+            settings.CloseWithoutReturning();
+            Check(returns == 2, "任务栏接管月历切换时，设置关闭不应再触发返回");
+            Console.WriteLine("通过：月历截图菜单、手动翻译入口、设置定位与返回、停用后的文件读回。");
         }
         finally
         {
@@ -966,6 +980,40 @@ internal static class CaptureWindowsChecks
         Check(pwdBox.IsEnabled, "取消勾选删除密钥后应恢复密钥输入框");
 
         Console.WriteLine("通过：文档置顶保护、TextToolWindow 窄窗、ValuePinWindow 圆角、DayDetail 提醒列表、提醒与设置刷新主题。");
+    }
+
+    private static void VerifyRecoveryWindow(string directory)
+    {
+        const int width = 64, height = 64, fps = 16;
+        const long frameTime = TimeSpan.TicksPerSecond / fps;
+        var session = RecordingSession.Create(Path.Combine(directory, "recovery-ui"),
+            new PixelRect(0, 0, width, height), new(fps, false, false, false));
+        using (var media = new MediaFoundation())
+        using (var writer = new Mp4Writer(session.PartFile(0), width, height, fps))
+        {
+            writer.Frame(new byte[width * height * 4], 0, frameTime);
+            writer.Complete();
+        }
+        session.Seal(0, frameTime, []);
+
+        RecordedClip? restored = null;
+        var window = new RecordingRecoveryWindow([session], clip => restored = clip) { ShowActivated = false };
+        window.Show();
+        try
+        {
+            All<Button>(window).Single(button => Equals(button.Content, "恢复所选录屏"))
+                .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var deadline = DateTime.UtcNow.AddSeconds(10);
+            while (restored is null && DateTime.UtcNow < deadline)
+                Pump(30);
+            Check(restored is not null && File.Exists(restored.Path), "恢复窗口未交付已完成的录屏");
+            Check(!window.IsVisible, "恢复最后一段录屏后应关闭恢复窗口");
+        }
+        finally
+        {
+            if (window.IsVisible) window.Close();
+        }
+        Console.WriteLine("通过：恢复窗口交付最后一段录屏后自动关闭。");
     }
 
     private static T? Child<T>(DependencyObject node)

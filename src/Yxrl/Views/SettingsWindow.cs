@@ -10,6 +10,7 @@ namespace Yxrl.Views;
 internal sealed class SettingsWindow : Window
 {
     private bool micaEnabled;
+    private bool returnOnClose = true;
     internal SettingsPanel Page { get; }
 
     public SettingsWindow(SettingsStore store, CalendarService calendar, WeatherService weather, Capture.CaptureTools capture,
@@ -25,12 +26,15 @@ internal sealed class SettingsWindow : Window
         SetResourceReference(BackgroundProperty, "Surface");
         WindowStartupLocation = WindowStartupLocation.Manual;
 
-        void ReturnToMonth() { Close(); back(); }
-        Page = new SettingsPanel(store, calendar, weather, capture, () => { applied(); ReturnToMonth(); }, ReturnToMonth, quit, holidays);
+        Page = new SettingsPanel(store, calendar, weather, capture, () => { applied(); Close(); }, Close, quit, holidays);
         Content = Page;
-        Closed += (_, _) => { Page.CancelSearch(); Page.StopRecording(); };
+        Closed += (_, _) => {
+            Page.CancelSearch();
+            Page.StopRecording();
+            if (returnOnClose) back();
+        };
         KeyDown += (_, e) => {
-            if (e.Key == Key.Escape && !e.Handled) { e.Handled = true; ReturnToMonth(); }
+            if (e.Key == Key.Escape && !e.Handled) { e.Handled = true; Close(); }
         };
     }
 
@@ -78,6 +82,12 @@ internal sealed class SettingsWindow : Window
     {
         Page.SelectSection(section);
         BringForward();
+    }
+
+    public void CloseWithoutReturning()
+    {
+        returnOnClose = false;
+        Close();
     }
 
     public void BringForward()

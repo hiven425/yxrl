@@ -278,6 +278,17 @@
 .shot-panel[data-pinned="true"] {
   z-index: 62;
 }
+.shot-panel:has(~ .shot-panel):focus-within,
+.shot-panel ~ .shot-panel:focus-within {
+  z-index: 63;
+}
+.desk:has(.shot-editor) .shot-panel {
+  z-index: 53;
+}
+.shot-panel header {
+  cursor: move;
+  touch-action: none;
+}
 .shot-panel header,
 .shot-recorder header,
 .shot-setting-row {

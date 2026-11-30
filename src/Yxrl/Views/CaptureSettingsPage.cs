@@ -196,6 +196,11 @@ internal sealed class CaptureSettingsPage : StackPanel
             AutomationProperties.SetName(button, CaptureOptions.Label(action) + "快捷键");
             recorders.Add(action, button);
             button.Click += (_, _) => StartRecording(action);
+            button.LostKeyboardFocus += (_, _) =>
+            {
+                if (recording == action && !button.IsKeyboardFocusWithin)
+                    StopRecording();
+            };
             DockPanel.SetDock(button, Dock.Right);
             row.Children.Add(button);
 
@@ -401,11 +406,6 @@ internal sealed class CaptureSettingsPage : StackPanel
                 hostWindow = null;
             }
             StopRecording();
-        };
-        LostKeyboardFocus += (_, _) =>
-        {
-            if (recording is not null && !IsKeyboardFocusWithin)
-                StopRecording();
         };
         IsVisibleChanged += (_, _) =>
         {
@@ -671,12 +671,12 @@ internal sealed class CaptureSettingsPage : StackPanel
     private void StartRecording(ShotAction action)
     {
         StopRecording();
+        if (!recorders[action].Focus()) return;
         recording = action;
         warnings[action].Visibility = Visibility.Collapsed;
         SetFeedback(CaptureOptions.AllowsSingleKey(action) ? "按单键或组合键录入，Esc 取消。" : "按组合键录入，Esc 取消。");
         if (tools is not null)
             tools.Hotkeys.Recording = Accept;
-        recorders[action].Focus();
         Refresh();
     }
 

@@ -64,7 +64,7 @@ internal sealed class RecordingWindow : Window
     private CancellationTokenSource? countdown;
     private RegionRecording? recording;
     internal RecordingSession? ActiveSession => recording?.Session;
-    internal bool IsRecordingActive => recording is not null;
+    internal bool IsRecordingActive => recording is not null && !stopping && !exporting && !closing;
     private readonly RecordingRegionFrame regionFrame;
     private readonly RecordingAnnotationOverlay annotationOverlay;
     internal RecordingRegionFrame RegionFrame => regionFrame;
@@ -470,7 +470,7 @@ internal sealed class RecordingWindow : Window
 
     internal void TogglePauseFromHotkey()
     {
-        if (recording is not null && !stopping && !closing)
+        if (IsRecordingActive)
             TogglePause();
     }
 
@@ -836,8 +836,8 @@ internal sealed class RecordingWindow : Window
             pause.Visibility = annotate.Visibility = redo.Visibility = Visibility.Visible;
             SetStatus("● 正在录制", warning: true, stateDotKey: "DangerFill");
             timer.Start();
+            // Keep the session claimed until export or preview handoff completes.
             var result = await recording.Completion;
-            recording = null;
             timer.Stop();
             if (restarted || abandoned || closing)
                 return;
@@ -857,18 +857,24 @@ internal sealed class RecordingWindow : Window
                     await Task.Run(() => RecordingExport.Save(result, target, RecordingFormat.Mp4, TimeSpan.Zero,
                         result.Duration, session.Token, edits: quickEdits));
                     result.Session?.Delete();
-                    CloseImmediately();
+                    if (!closing) CloseImmediately();
                 }
                 catch (OperationCanceledException) when (session.IsCancellationRequested)
                 {
-                    showPreview(result);
-                    CloseImmediately();
+                    if (!closing)
+                    {
+                        showPreview(result);
+                        CloseImmediately();
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException or InvalidOperationException)
                 {
-                    showPreview(result);
-                    MessageBox.Show(this, $"无法保存到指定位置。可在回放中重新保存。\n{ex.Message}", "YXRL 屏幕录制", MessageBoxButton.OK, MessageBoxImage.Information);
-                    CloseImmediately();
+                    if (!closing)
+                    {
+                        showPreview(result);
+                        MessageBox.Show(this, $"无法保存到指定位置。可在回放中重新保存。\n{ex.Message}", "YXRL 屏幕录制", MessageBoxButton.OK, MessageBoxImage.Information);
+                        CloseImmediately();
+                    }
                 }
                 finally
                 {
@@ -943,14 +949,15 @@ internal sealed class RecordingWindow : Window
             closing = true;
             return;
         }
-        if (stopping)
-        {
-            e.Cancel = true;
-            return;
-        }
         if (exporting)
         {
             countdown?.Cancel();
+            SetStatus("正在取消快速保存…");
+            e.Cancel = true;
+            return;
+        }
+        if (stopping)
+        {
             e.Cancel = true;
             return;
         }
@@ -991,7 +998,7 @@ internal sealed class RecordingWindow : Window
         forceClose = true;
         closing = true;
         countdown?.Cancel();
-        if (recording is { } running)
+        if (recording is { } running && !running.Completion.IsCompleted)
         {
             running.Stop(interrupt: true);
             try { running.Completion.Wait(TimeSpan.FromSeconds(2)); }

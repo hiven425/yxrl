@@ -221,6 +221,19 @@ internal partial class CalendarWindow : Window
         PollPointer();
     }
 
+    public void ReturnFromSettings(ClockAnchor? anchor)
+    {
+        if (!IsVisible) {
+            Present(anchor, resetDate: false);
+            return;
+        }
+        RenderMonth();
+        Tick(DateTime.Now);
+        leaveTimeout.Reset();
+        Native.SetForegroundWindow(calendarHandle);
+        Activate();
+    }
+
     private PixelRect Placement(ClockAnchor? anchor, nint hwnd)
     {
         var taskbar = anchor?.Taskbar ?? Native.FindWindow("Shell_TrayWnd", null);
@@ -405,7 +418,7 @@ internal partial class CalendarWindow : Window
     private void UpdateDetails(DayInfo day, int? week)
     {
         details?.SetDate(store.Current.Calendar.ShowAdjustments ? day : day with { Mark = "" }, week,
-            reminderStore.ForDate(day.Date).ToArray());
+            reminderStore.ForDate(day.Date));
         if (selectedDayButton is not null) AutomationProperties.SetItemStatus(selectedDayButton, "日详情已展开");
     }
 

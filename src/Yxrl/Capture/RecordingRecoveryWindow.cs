@@ -156,18 +156,19 @@ internal sealed class RecordingRecoveryWindow : Window
                 items.Items.Remove(entry);
                 items.SelectedIndex = 0;
                 open(clip);
-                if (items.Items.Count == 0) Close();
-                else status.Text = "已打开所选录屏。";
             }
             catch (Exception ex) when (ex is IOException or ExternalException or UnauthorizedAccessException or InvalidOperationException)
             {
                 if (!closed) status.Text = "恢复失败，片段仍保存在本机。 " + ex.Message;
+                return;
             }
             finally
             {
                 busy = false;
                 if (!closed) UpdateButtons();
             }
+            if (items.Items.Count == 0) Close();
+            else status.Text = "已打开所选录屏。";
         }
     }
 

@@ -62,9 +62,8 @@ internal partial class DayDetailWindow : Window
     {
         lastDay = day;
         lastWeek = week;
-        lastReminders = reminders ?? [];
+        if (currentDate != day.Date) DetailScroll.ScrollToTop();
         currentDate = day.Date;
-        DetailScroll.ScrollToTop();
         TileMonth.Text = $"{day.Date.Month}月";
         TileDay.Text = day.Date.Day.ToString();
         DayHeading.Text = day.Date.ToString("yyyy年M月d日");
@@ -87,8 +86,14 @@ internal partial class DayDetailWindow : Window
         DayYiFull.Text = day.Lunar.DayYi.Count > 0 ? string.Join("、", day.Lunar.DayYi) : "—";
         DayJiFull.Text = day.Lunar.DayJi.Count > 0 ? string.Join("、", day.Lunar.DayJi) : "—";
 
+        RefreshReminders(reminders ?? []);
+    }
+
+    internal void RefreshReminders(IReadOnlyList<DateReminder> reminders)
+    {
+        lastReminders = reminders;
         ReminderList.Children.Clear();
-        foreach (var item in lastReminders) {
+        foreach (var item in reminders) {
             var rowDock = new DockPanel();
             if (item.DeliveredAt is not null) {
                 var badge = new Border {

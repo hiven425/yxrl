@@ -36,6 +36,8 @@
 3. 左侧原图用于对照。文档结果可校对标题与正文，导出可编辑 Word，识别到的配图随对应段落保存。表格可逐格校对，复制为制表符分隔文本或导出 Excel，保留空格位、合并表头和文本编号。公式可编辑并复制 LaTeX。识别窗支持 `Ctrl+Shift+C` 复制全文、`Ctrl+S` 导出及顶部「置顶」保护。
 4. 截图翻译提供 17 种目标语言和自定义输入（`Ctrl+Enter` 触发翻译，翻译中可点击「取消翻译」或按 `Esc` 取消并保留原文复制能力；点击左侧原图空白处清除图文选区）。OCR 在本机运行。点击翻译才向配置的服务发出文字。再次发起新截图或打开新的截图识别时，系统会自动关闭此前未「置顶」且非下载中的旧识别会话框（保留「置顶」对比窗及纯手工打开的「粘贴文字翻译」窗口）。
 
+离线原型中，置顶识别窗后可继续截图。拖动识别窗的标题栏可并排对照，按 `Esc` 关闭当前识别窗。
+
 [文档识别参考](https://pixpin.com/docs/recognition/document-recognition) · [表格识别参考](https://pixpin.com/docs/recognition/table-recognition) · [公式识别参考](https://pixpin.com/docs/recognition/formula-recognition)
 
 [原型表格校对界面](prototype/screens/20-table-recognition.png) · [原型颜色贴图](prototype/screens/21-color-pin.png)

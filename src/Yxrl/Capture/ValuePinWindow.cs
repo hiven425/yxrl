@@ -26,7 +26,6 @@ internal sealed class ValuePinWindow : Window
     private MenuItem? menuTopmost, menuLock;
     private double pinOpacity = 1.0;
     private bool isLocked, micaEnabled;
-    private Point? swatchPress;
 
     public ValuePinWindow(string value, PixelRect? placement)
     {
@@ -102,22 +101,33 @@ internal sealed class ValuePinWindow : Window
                 ToolTip = "点击复制 HEX，按住拖动贴图"
             };
             AutomationProperties.SetName(swatch, color.Format(0));
-            swatch.MouseLeftButtonDown += (_, e) => swatchPress = e.GetPosition(swatch);
+            Point? swatchPress = null;
+            swatch.MouseLeftButtonDown += (_, e) =>
+            {
+                e.Handled = true;
+                if (swatch.CaptureMouse())
+                    swatchPress = e.GetPosition(swatch);
+            };
             swatch.MouseMove += (_, e) =>
             {
                 if (swatchPress is { } origin && e.LeftButton == MouseButtonState.Pressed &&
                     (e.GetPosition(swatch) - origin).Length > 4)
                 {
                     swatchPress = null;
+                    swatch.ReleaseMouseCapture();
                     if (!isLocked) DragMove();
                 }
             };
-            swatch.MouseLeftButtonUp += (_, _) =>
+            swatch.MouseLeftButtonUp += (_, e) =>
             {
                 if (swatchPress is null) return;
+                e.Handled = true;
                 swatchPress = null;
-                Copy(color.Format(0), "已复制 HEX");
+                swatch.ReleaseMouseCapture();
+                if (new Rect(swatch.RenderSize).Contains(e.GetPosition(swatch)))
+                    Copy(color.Format(0), "已复制 HEX");
             };
+            swatch.LostMouseCapture += (_, _) => swatchPress = null;
             root.Children.Add(swatch);
             string[] fmtNames = ["HEX", "RGB", "HSV", "HSL"];
             for (int format = 0; format < 4; format++)

@@ -570,7 +570,12 @@ internal sealed class ShotWindow : Window
         void SaveNumber()
         {
             if (int.TryParse(number.Text, out int value) && value is >= 1 and <= 9999)
+            {
+                bool editingNumber = inlineTarget is { Kind: MarkKind.Number } && ReferenceEquals(inlineTarget, surface.Selected);
                 surface.SetNumber(value);
+                if (editingNumber)
+                    inlineTarget = surface.Selected;
+            }
             else
                 number.Text = (surface.Selected?.Number ?? surface.NextNumber).ToString(CultureInfo.InvariantCulture);
         }

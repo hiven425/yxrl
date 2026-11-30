@@ -65,7 +65,8 @@ public partial class App : Application
         };
         holidays.StatusChanged += () => settingsWindow?.Page.RefreshHolidayStatus();
         panel.IsVisibleChanged += (_, _) => mouse?.ObserveDesktopClicks(panel.IsVisible);
-        reminderDelivery = new(reminders, () => ActiveAnchor?.Taskbar ?? Native.FindWindow("Shell_TrayWnd", null));
+        reminderDelivery = new(reminders, () => ActiveAnchor?.Taskbar ?? Native.FindWindow("Shell_TrayWnd", null),
+            panel.RefreshDeliveredReminders);
         listener=ThreadPool.RegisterWaitForSingleObject(openSignal,(_,_)=>Dispatcher.BeginInvoke(()=>OpenSettings()),null,Timeout.Infinite,false);
         SystemEvents.UserPreferenceChanged+=PreferenceChanged;
         ApplySettings();
@@ -96,8 +97,12 @@ public partial class App : Application
         }
         bool returnToCalendar = panel.IsVisible;
         if (!panel.IsPinned) panel.Dismiss();
-        settingsWindow = new SettingsWindow(store, calendar, weather, capture, ApplySettings,
-            returnToCalendar ? () => panel.Present(ActiveAnchor, resetDate: false) : () => { }, ExitCalendar, holidays);
+        settingsWindow = new SettingsWindow(store, calendar, weather, capture, ApplySettings, () => {
+            if (!returnToCalendar || stopping) return;
+            Dispatcher.InvokeAsync(() => {
+                if (!stopping && settingsWindow is null) panel.ReturnFromSettings(ActiveAnchor);
+            }, DispatcherPriority.Background);
+        }, ExitCalendar, holidays);
         settingsWindow.Closed += (_, _) => settingsWindow = null;
         UpdateStatus();
         settingsWindow.Present(ActiveAnchor, section);
@@ -106,6 +111,7 @@ public partial class App : Application
     private void ExitCalendar()
     {
         capture.PreserveRecordings();
+        stopping = true;
         Shutdown();
     }
 
@@ -140,7 +146,7 @@ public partial class App : Application
         if (panel.FocusReminderEditor()) return;
         if (settingsWindow is not null) {
             if (!settingsWindow.IsEnabled) { settingsWindow.BringForward(); return; }
-            settingsWindow.Close();
+            settingsWindow.CloseWithoutReturning();
         }
         if(panel.IsVisible && lastBar==anchor.Taskbar) panel.Dismiss();
         else { lastBar=anchor.Taskbar; panel.Present(anchor); }

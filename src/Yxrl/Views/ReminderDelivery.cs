@@ -9,15 +9,17 @@ internal sealed class ReminderDelivery : IDisposable
 {
     private readonly ReminderStore store;
     private readonly Func<nint> taskbar;
+    private readonly Action<IReadOnlyList<DateReminder>> delivered;
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private ReminderPopup? popup;
     private DateTimeOffset retryAt;
     private int failures;
 
-    public ReminderDelivery(ReminderStore store, Func<nint> taskbar)
+    public ReminderDelivery(ReminderStore store, Func<nint> taskbar, Action<IReadOnlyList<DateReminder>> delivered)
     {
         this.store = store;
         this.taskbar = taskbar;
+        this.delivered = delivered;
         timer.Tick += Tick;
         store.Edited += ResetRetry;
     }
@@ -53,6 +55,7 @@ internal sealed class ReminderDelivery : IDisposable
         ResetRetry();
         if (due.Length == 0) return;
         Show(due.Select(reminder => FormatNotice(reminder, now)));
+        delivered(due);
     }
 
     private void Show(IEnumerable<ReminderNotice> notices)

@@ -22,6 +22,12 @@ internal partial class CalendarWindow
         return true;
     }
 
+    public void RefreshDeliveredReminders(IReadOnlyList<DateReminder> delivered)
+    {
+        if (details?.IsVisible == true && delivered.Any(reminder => reminder.Date == vm.Selected))
+            details.RefreshReminders(reminderStore.ForDate(vm.Selected));
+    }
+
     private void AttachReminderMenu(Button button, Grid content, DateOnly date, bool isToday)
     {
         int count = reminderStore.CountOn(date);
