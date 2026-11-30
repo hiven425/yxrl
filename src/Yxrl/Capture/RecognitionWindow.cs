@@ -4,11 +4,13 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.Win32;
+using Yxrl.Desktop;
 using Yxrl.Views;
 
 namespace Yxrl.Capture;
@@ -23,9 +25,14 @@ internal sealed class RecognitionWindow : Window
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
     private readonly ProgressBar progress = new() { Height = 4, Visibility = Visibility.Collapsed, Maximum = 100 };
     private readonly Button action, copy, export;
+    private readonly ToggleButton pinTopmost = new();
     private CancellationTokenSource? operation;
     private Func<string>? text;
     private Action<string>? save;
+    private bool downloading, micaEnabled;
+
+    internal bool IsPinned => pinTopmost.IsChecked == true;
+    internal bool IsDownloading => downloading;
 
     public RecognitionWindow(RecognitionModels models, OcrReader ocr, ShotDocument screenshot, RecognitionKind kind)
     {
@@ -50,9 +57,41 @@ internal sealed class RecognitionWindow : Window
         FontSize = 13;
         UseLayoutRounding = true;
         SetResourceReference(BackgroundProperty, "Surface");
+        SetResourceReference(ForegroundProperty, "Ink");
 
         var root = new DockPanel { Margin = new Thickness(14) };
         Content = root;
+
+        var topDock = new DockPanel { Margin = new Thickness(0, 0, 0, 10), VerticalAlignment = VerticalAlignment.Center };
+        var pinPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        pinPanel.Children.Add(new TextBlock
+        {
+            Text = "\uE718",
+            FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"),
+            FontSize = 12,
+            Margin = new Thickness(0, 0, 5, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        pinPanel.Children.Add(new TextBlock { Text = "置顶", VerticalAlignment = VerticalAlignment.Center });
+        pinTopmost.Content = pinPanel;
+        pinTopmost.ToolTip = "置顶并在再次截图或识别时保留当前结果";
+        pinTopmost.SetResourceReference(StyleProperty, "PillToggle");
+        AutomationProperties.SetName(pinTopmost, "置顶");
+        pinTopmost.Click += (_, _) => Topmost = pinTopmost.IsChecked == true;
+        DockPanel.SetDock(pinTopmost, Dock.Right);
+        topDock.Children.Add(pinTopmost);
+        var topHint = new TextBlock
+        {
+            Text = "可对照左侧原图校对识别结果（Ctrl+Shift+C 复制全文 · Ctrl+S 导出 · Esc 取消或关闭）",
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        topHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        topDock.Children.Add(topHint);
+        DockPanel.SetDock(topDock, Dock.Top);
+        root.Children.Add(topDock);
+
         var commands = new DockPanel { Margin = new Thickness(0, 10, 0, 0), LastChildFill = true };
         DockPanel.SetDock(commands, Dock.Bottom);
         root.Children.Add(commands);
@@ -73,6 +112,7 @@ internal sealed class RecognitionWindow : Window
         buttons.Children.Add(copy);
         buttons.Children.Add(export);
         status.Text = $"首次使用需下载本机模型（{models.DownloadSize(kind) / 1e6:F1} MB）。安装后可离线识别。";
+        status.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         commands.Children.Add(status);
         DockPanel.SetDock(progress, Dock.Bottom);
@@ -93,20 +133,54 @@ internal sealed class RecognitionWindow : Window
         {
             if (models.IsInstalled(kind))
                 _ = Recognize(download: false);
+            else
+                action.Focus();
         };
         Closed += (_, _) => operation?.Cancel();
         PreviewKeyDown += (_, e) =>
         {
-            if (e.Key != Key.Escape) return;
-            e.Handled = true;
-            Close();
+            var mods = Keyboard.Modifiers;
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                if (operation is { } pending)
+                    pending.Cancel();
+                else
+                    Close();
+            }
+            else if (mods == ModifierKeys.Control && e.Key == Key.S && export.Visibility == Visibility.Visible)
+            {
+                e.Handled = true;
+                Export();
+            }
+            else if (mods == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.C && copy.Visibility == Visibility.Visible)
+            {
+                e.Handled = true;
+                Copy();
+            }
         };
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        ApplyChrome();
+    }
+
+    internal void RefreshTheme() => ApplyChrome();
+
+    private void ApplyChrome()
+    {
+        micaEnabled = Theme.ApplyWindowChrome(this, Native.BackdropKind.Mica);
+        if (micaEnabled) Background = Brushes.Transparent;
+        else SetResourceReference(BackgroundProperty, "Surface");
     }
 
     private async Task Recognize(bool download)
     {
         using var pending = new CancellationTokenSource();
         operation = pending;
+        downloading = download;
         var token = pending.Token;
         action.Content = "取消";
         status.Text = "正在校验本机模型…";
@@ -119,7 +193,7 @@ internal sealed class RecognitionWindow : Window
             {
                 if (!receiving || token.IsCancellationRequested)
                     return;
-                int percent = (int)(data.Received * 100 / data.Total);
+                int percent = (int)(data.Received * 100 / Math.Max(1, data.Total));
                 progress.IsIndeterminate = false;
                 progress.Value = percent;
                 status.Text = $"模型下载 {percent}%";
@@ -156,6 +230,7 @@ internal sealed class RecognitionWindow : Window
             action.Visibility = Visibility.Collapsed;
             copy.Visibility = Visibility.Visible;
             export.Visibility = save is null ? Visibility.Collapsed : Visibility.Visible;
+            copy.Focus();
         }
         catch (OperationCanceledException ex)
         {
@@ -163,7 +238,8 @@ internal sealed class RecognitionWindow : Window
             if (!token.IsCancellationRequested)
                 System.Diagnostics.Trace.TraceWarning("Recognition download timed out: {0}", ex.GetType().Name);
         }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or HttpRequestException or OnnxRuntimeException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or HttpRequestException
+            or OnnxRuntimeException or InvalidOperationException or TypeInitializationException or DllNotFoundException or ArgumentException)
         {
             status.Text = ex switch
             {
@@ -175,6 +251,7 @@ internal sealed class RecognitionWindow : Window
         }
         finally
         {
+            downloading = false;
             operation = null;
             action.Content = "重试";
             progress.Visibility = Visibility.Collapsed;
@@ -284,7 +361,14 @@ internal sealed class RecognitionWindow : Window
 
     private static TextBox TextEditor(string value, string name)
     {
-        var field = new TextBox { Text = value, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, Padding = new Thickness(6) };
+        var field = new TextBox
+        {
+            Text = value,
+            TextWrapping = TextWrapping.Wrap,
+            AcceptsReturn = true,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Padding = new Thickness(6)
+        };
         AutomationProperties.SetName(field, name);
         return field;
     }

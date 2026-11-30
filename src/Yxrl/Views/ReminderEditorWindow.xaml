@@ -13,7 +13,7 @@
           <StackPanel>
             <Label Content="事项日期" Target="{Binding ElementName=DateField}" Padding="0,0,0,5"/>
             <DatePicker x:Name="DateField" AutomationProperties.Name="事项日期"
-                        SelectedDateChanged="DraftChanged" DateValidationError="DateInvalid"/>
+                        SelectedDateChanged="DraftChanged" TextBoxBase.TextChanged="DraftChanged" DateValidationError="DateInvalid"/>
           </StackPanel>
           <StackPanel Grid.Column="2">
             <Label Content="事项时间（24 小时制）" Target="{Binding ElementName=TimeField}" Padding="0,0,0,5"/>

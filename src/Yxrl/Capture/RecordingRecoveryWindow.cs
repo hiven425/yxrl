@@ -108,6 +108,11 @@ internal sealed class RecordingRecoveryWindow : Window
         panel.Children.Add(status);
         SourceInitialized += (_, _) => ApplyChrome();
         items.SelectionChanged += (_, _) => UpdateButtons();
+        items.MouseDoubleClick += async (_, e) =>
+        {
+            if (e.ChangedButton == MouseButton.Left && items.SelectedItem is Entry)
+                await RestoreSelectedAsync();
+        };
         later.Click += (_, _) => Close();
         discard.Click += (_, _) =>
         {
@@ -119,7 +124,25 @@ internal sealed class RecordingRecoveryWindow : Window
             items.SelectedIndex = 0;
             if (items.Items.Count == 0) Close();
         };
-        restore.Click += async (_, _) =>
+        restore.Click += async (_, _) => await RestoreSelectedAsync();
+        Closing += (_, e) => { if (busy) e.Cancel = true; };
+        KeyDown += async (_, e) =>
+        {
+            if (e.Key == Key.Escape && !busy)
+            {
+                e.Handled = true;
+                Close();
+            }
+            else if (e.Key == Key.Enter && !busy && items.SelectedItem is Entry)
+            {
+                e.Handled = true;
+                await RestoreSelectedAsync();
+            }
+        };
+        Closed += (_, _) => closed = true;
+        UpdateButtons();
+
+        async Task RestoreSelectedAsync()
         {
             if (items.SelectedItem is not Entry entry || busy)
                 return;
@@ -145,10 +168,7 @@ internal sealed class RecordingRecoveryWindow : Window
                 busy = false;
                 if (!closed) UpdateButtons();
             }
-        };
-        KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
-        Closed += (_, _) => closed = true;
-        UpdateButtons();
+        }
     }
 
     internal void RefreshTheme() => ApplyChrome();
@@ -163,6 +183,7 @@ internal sealed class RecordingRecoveryWindow : Window
     private void UpdateButtons()
     {
         restore.IsEnabled = discard.IsEnabled = !busy && items.SelectedItem is not null;
+        later.IsEnabled = !busy;
         items.IsEnabled = !busy;
     }
 }

@@ -29,7 +29,11 @@ internal partial class CalendarWindow
     private bool OverCalendar(PixelPoint point)
     {
         var hit = Native.GetAncestor(Native.WindowFromPoint(point), 2);
-        return hit != 0 && (hit == calendarHandle ||
-            (details?.IsVisible == true && hit == new WindowInteropHelper(details).Handle));
+        if (hit == 0) return false;
+        if (hit == calendarHandle || (details?.IsVisible == true && hit == new WindowInteropHelper(details).Handle))
+            return true;
+        if (Native.GetWindowThreadProcessId(hit, out uint pid) != 0 && pid == (uint)Environment.ProcessId)
+            return HwndSource.FromHwnd(hit)?.RootVisual is not ClockOverlay;
+        return false;
     }
 }

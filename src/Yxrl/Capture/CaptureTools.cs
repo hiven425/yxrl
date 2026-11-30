@@ -54,7 +54,18 @@ internal sealed class CaptureTools : IDisposable
         window.Show();
     }
 
-    private static void Feedback(string message) => MessageBox.Show(message, "YXRL 截图工具", MessageBoxButton.OK, MessageBoxImage.Information);
+    private void Feedback(string message, Window? owner = null)
+    {
+        owner ??= windows.FirstOrDefault(w => w.IsVisible && w.Topmost)
+            ?? (selection?.IsVisible == true ? selection : null)
+            ?? (Window?)(recorder?.IsVisible == true ? recorder : null)
+            ?? (scrolling?.IsVisible == true ? scrolling : null);
+        if (owner is { IsVisible: true })
+            MessageBox.Show(owner, message, "YXRL 截图工具", MessageBoxButton.OK, MessageBoxImage.Information);
+        else
+            MessageBox.Show(message, "YXRL 截图工具", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
     public void Invoke(ShotAction action)
     {
         if (!Options.Enabled)
@@ -73,9 +84,17 @@ internal sealed class CaptureTools : IDisposable
                     break;
                 case ShotAction.Start:
                 case ShotAction.Record:
-                    if (action == ShotAction.Start && recorder is { IsRecordingActive: true })
+                    if (recorder is not null)
                     {
-                        recorder.TogglePauseFromHotkey();
+                        if (recorder.IsRecordingActive)
+                            recorder.TogglePauseFromHotkey();
+                        else
+                            recorder.Activate();
+                        return;
+                    }
+                    if (scrolling is not null)
+                    {
+                        scrolling.Activate();
                         return;
                     }
                     if (selection is not null)
@@ -151,7 +170,7 @@ internal sealed class CaptureTools : IDisposable
         pin.Closed += (_, _) =>
         {
             if (!disposing)
-                RememberPin(() => ValuePin(value, closedAt));
+                RememberPin(() => ValuePin(value, closedAt.HasArea ? closedAt : null));
         };
         return pin;
     }
@@ -179,6 +198,10 @@ internal sealed class CaptureTools : IDisposable
         {
             if (win is TextToolWindow text)
                 text.RefreshTheme();
+            else if (win is RecognitionWindow recognition)
+                recognition.RefreshTheme();
+            else if (win is ValuePinWindow valuePin)
+                valuePin.RefreshTheme();
             else if (win is ShotWindow shot)
                 shot.RefreshTheme();
             else if (win is RecordingWindow rec)
@@ -197,9 +220,11 @@ internal sealed class CaptureTools : IDisposable
         var even = area with { Right = area.Right - area.Width % 2, Bottom = area.Bottom - area.Height % 2 };
         if (even.Width < Mp4Writer.MinimumEdge || even.Height < Mp4Writer.MinimumEdge)
         {
-            Feedback($"录制区域至少需要 {Mp4Writer.MinimumEdge} × {Mp4Writer.MinimumEdge} 像素。请扩大选区。");
+            Feedback($"录制区域至少需要 {Mp4Writer.MinimumEdge} × {Mp4Writer.MinimumEdge} 像素。请扩大选区。", owner);
             return;
         }
+        if (area.HasArea)
+            RecordSelection(area);
         owner.Close();
         OpenRecording(even);
     }
@@ -257,9 +282,11 @@ internal sealed class CaptureTools : IDisposable
     {
         if (area.Width < 32 || area.Height < 32)
         {
-            Feedback("长截图区域至少需要 32 × 32 像素。请扩大选区。");
+            Feedback("长截图区域至少需要 32 × 32 像素。请扩大选区。", owner);
             return;
         }
+        if (area.HasArea)
+            RecordSelection(area);
         owner.Close();
         if (scrolling is not null)
         {
@@ -313,7 +340,7 @@ internal sealed class CaptureTools : IDisposable
         {
             if (!Options.Enabled && action is not (ImageAction.Copy or ImageAction.Save))
             {
-                Feedback("截图工具已关闭。");
+                Feedback("截图工具已关闭。", owner);
                 return false;
             }
 
@@ -361,7 +388,7 @@ internal sealed class CaptureTools : IDisposable
         }
         catch (Exception ex) when (ex is ExternalException or IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
         {
-            Feedback("截图操作失败。" + ex.Message);
+            Feedback("截图操作失败。" + ex.Message, owner);
             return false;
         }
     }
@@ -371,7 +398,8 @@ internal sealed class CaptureTools : IDisposable
         bool closed = false;
         foreach (var win in windows.ToArray())
         {
-            if (win is TextToolWindow { FromCapture: true, IsPinned: false } or RecognitionWindow)
+            if (win is TextToolWindow { FromCapture: true, IsPinned: false }
+                or RecognitionWindow { IsPinned: false, IsDownloading: false })
             {
                 try
                 {
@@ -408,7 +436,7 @@ internal sealed class CaptureTools : IDisposable
         next.Capture.Validate();
         next.Translation.Validate();
         var old = Options;
-        bool rebind = next.Capture != old;
+        bool rebind = next.Capture != old || Hotkeys.Errors.Count > 0;
         Uri? endpoint = null;
         string? previous = null;
         if (editedSecret is not null)

@@ -69,8 +69,8 @@ internal sealed class RecordingWindow : Window
     private readonly RecordingAnnotationOverlay annotationOverlay;
     internal RecordingRegionFrame RegionFrame => regionFrame;
     private RecordingInput? inputCapture;
-    private int cameraRotation;
-    private bool paused, abandoned, restarted, closing, forceClose, placeOk, stopping, micaEnabled;
+    private int cameraRotation, cameraRequestId;
+    private bool paused, abandoned, restarted, closing, forceClose, placeOk, stopping, exporting, micaEnabled, autoPlacing, userMoved;
 
     public RecordingWindow(PixelRect area, string sessionRoot, Action<RecordedClip> showPreview, RecordingPreferences? prefs = null)
     {
@@ -291,7 +291,18 @@ internal sealed class RecordingWindow : Window
         pause.Click += (_, _) => TogglePause();
         redo.Click += (_, _) => RestartRecording();
         annotate.Click += (_, _) => SetLiveAnnotationMode(!annotationOverlay.IsDrawing);
-        cancel.Click += (_, _) => Close();
+        cancel.Click += (_, _) =>
+        {
+            if (countdown is { } pending && (recording is null || exporting))
+            {
+                pending.Cancel();
+                SetStatus(exporting ? "正在取消快速保存…" : "已取消倒计时");
+            }
+            else
+            {
+                Close();
+            }
+        };
         annotationOverlay.DrawingModeChanged += drawing => Dispatcher.Invoke(() =>
         {
             if (closing) return;
@@ -407,6 +418,14 @@ internal sealed class RecordingWindow : Window
             regionFrame.Show();
         };
         ContentRendered += (_, _) => PositionControls();
+        LocationChanged += (_, _) =>
+        {
+            if (IsLoaded && !autoPlacing)
+            {
+                userMoved = true;
+                UpdateManualPlaceStatus();
+            }
+        };
         SizeChanged += (_, _) => { if (IsLoaded) PositionControls(); };
         PreviewKeyDown += (_, e) =>
         {
@@ -420,9 +439,21 @@ internal sealed class RecordingWindow : Window
                 e.Handled = true;
                 return;
             }
+            if (e.Key == Key.G && Keyboard.Modifiers == ModifierKeys.None && recording is not null && !stopping && !closing)
+            {
+                TogglePause();
+                e.Handled = true;
+                return;
+            }
             if (e.Key != Key.Escape)
                 return;
             e.Handled = true;
+            if (countdown is { } pending && (recording is null || exporting))
+            {
+                pending.Cancel();
+                SetStatus(exporting ? "正在取消快速保存…" : "已取消倒计时");
+                return;
+            }
             Close();
         };
         Closing += ConfirmClose;
@@ -498,9 +529,11 @@ internal sealed class RecordingWindow : Window
 
     private async Task ChooseCamera()
     {
+        int reqId = ++cameraRequestId;
         camHost.Visibility = camera.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         if (camera.IsChecked != true)
         {
+            start.IsEnabled = true;
             SetStatus("就绪");
             return;
         }
@@ -509,10 +542,10 @@ internal sealed class RecordingWindow : Window
         try
         {
             var available = await Task.Run(RecordingCamera.List);
-            if (closing || Dispatcher.HasShutdownStarted) return;
+            if (closing || reqId != cameraRequestId || Dispatcher.HasShutdownStarted) return;
             await Dispatcher.InvokeAsync(() =>
             {
-                if (closing || camera.IsChecked != true) return;
+                if (closing || reqId != cameraRequestId || camera.IsChecked != true) return;
                 device.ItemsSource = available;
                 var preferred = available.FirstOrDefault(item => !item.Name.Contains("IR Camera", StringComparison.OrdinalIgnoreCase));
                 device.SelectedItem = preferred ?? available.FirstOrDefault();
@@ -524,13 +557,13 @@ internal sealed class RecordingWindow : Window
         }
         catch (Exception ex) when (ex is ExternalException or DllNotFoundException or EntryPointNotFoundException or InvalidCastException)
         {
-            if (!closing && !Dispatcher.HasShutdownStarted)
+            if (!closing && reqId == cameraRequestId && !Dispatcher.HasShutdownStarted)
             {
                 try
                 {
                     await Dispatcher.InvokeAsync(() =>
                     {
-                        if (!closing) SetStatus("无法读取摄像头列表。 " + ex.Message, true);
+                        if (!closing && reqId == cameraRequestId) SetStatus("无法读取摄像头列表。 " + ex.Message, true);
                     });
                 }
                 catch (TaskCanceledException) { }
@@ -538,13 +571,13 @@ internal sealed class RecordingWindow : Window
         }
         finally
         {
-            if (!closing && !Dispatcher.HasShutdownStarted)
+            if (!closing && reqId == cameraRequestId && !Dispatcher.HasShutdownStarted)
             {
                 try
                 {
                     await Dispatcher.InvokeAsync(() =>
                     {
-                        if (!closing) start.IsEnabled = true;
+                        if (!closing && reqId == cameraRequestId) start.IsEnabled = true;
                     });
                 }
                 catch (TaskCanceledException) { }
@@ -554,8 +587,41 @@ internal sealed class RecordingWindow : Window
 
     private void PositionControls()
     {
-        placeOk = CaptureWindowPlacement.Place(this, area, hideToolbar.IsChecked == true);
+        nint hwnd = new WindowInteropHelper(this).Handle;
+        bool exclude = hideToolbar.IsChecked == true;
+        if (!userMoved || hwnd == 0)
+        {
+            autoPlacing = true;
+            try
+            {
+                placeOk = CaptureWindowPlacement.Place(this, area, exclude);
+            }
+            finally
+            {
+                autoPlacing = false;
+            }
+        }
+        else
+        {
+            UpdateManualPlaceStatus();
+            return;
+        }
         if (!placeOk) SetStatus("当前选区无法避开录制控制条。请缩小选区。", true);
+        else if (status.Text == "当前选区无法避开录制控制条。请缩小选区。") SetStatus("就绪");
+    }
+
+    private void UpdateManualPlaceStatus()
+    {
+        nint hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == 0)
+            return;
+        bool exclude = hideToolbar.IsChecked == true;
+        bool excluded = Native.SetCaptureExcluded(hwnd, exclude);
+        placeOk = (exclude && excluded) || !Native.VisibleRect(hwnd).Intersect(area).HasArea;
+        if (!placeOk)
+            SetStatus("当前选区无法避开录制控制条。请缩小选区。", true);
+        else if (status.Text == "当前选区无法避开录制控制条。请缩小选区。")
+            SetStatus("就绪");
     }
 
     internal static string TimeLabel(TimeSpan value) => value.TotalHours >= 1
@@ -643,6 +709,7 @@ internal sealed class RecordingWindow : Window
         stopping = true;
         start.IsEnabled = pause.IsEnabled = redo.IsEnabled = annotate.IsEnabled = cancel.IsEnabled = false;
         SetStatus("正在重置录制…");
+        annotationOverlay.SetDrawingMode(false);
         annotationOverlay.Clear();
         SyncAnnotationToggleVisual(false);
         running.Stop(abandon: true);
@@ -691,17 +758,27 @@ internal sealed class RecordingWindow : Window
         var selectedQuality = mode.SelectedIndex == 1 ? (RecordingQuality)Math.Clamp(quickQuality.SelectedIndex, 0, 2) : RecordingQuality.Standard;
         if (mode.SelectedIndex == 1 && target is null)
         {
-            if (quickAutoSave.IsChecked == true)
+            try
             {
-                target = UniqueQuickSavePath("mp4", prefs.QuickSaveFolder, prefs.OverwriteQuickSave);
+                if (quickAutoSave.IsChecked == true)
+                {
+                    target = UniqueQuickSavePath("mp4", prefs.QuickSaveFolder, prefs.OverwriteQuickSave);
+                }
+                else
+                {
+                    var save = new SaveFileDialog { Title = "保存录屏", Filter = "MP4 视频 (*.mp4)|*.mp4", DefaultExt = ".mp4",
+                        FileName = $"YXRL-{DateTime.Now:yyyyMMdd-HHmmss}.mp4", AddExtension = true };
+                    if (save.ShowDialog(this) != true)
+                        return;
+                    target = save.FileName;
+                    if (System.IO.Path.GetDirectoryName(target) is { Length: > 0 } parentDir)
+                        Directory.CreateDirectory(parentDir);
+                }
             }
-            else
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
-                var save = new SaveFileDialog { Title = "保存录屏", Filter = "MP4 视频 (*.mp4)|*.mp4", DefaultExt = ".mp4",
-                    FileName = $"YXRL-{DateTime.Now:yyyyMMdd-HHmmss}.mp4", AddExtension = true };
-                if (save.ShowDialog(this) != true)
-                    return;
-                target = save.FileName;
+                SetStatus("无法访问快速保存路径：" + ex.Message, true);
+                return;
             }
         }
         if (!placeOk)
@@ -760,6 +837,8 @@ internal sealed class RecordingWindow : Window
             SetStatus("● 正在录制", warning: true, stateDotKey: "DangerFill");
             timer.Start();
             var result = await recording.Completion;
+            recording = null;
+            timer.Stop();
             if (restarted || abandoned || closing)
                 return;
             if (result is null)
@@ -769,19 +848,31 @@ internal sealed class RecordingWindow : Window
             }
             if (target is not null)
             {
+                exporting = true;
                 try
                 {
+                    cancel.IsEnabled = true;
+                    SetStatus("正在写入 MP4 文件…");
                     var quickEdits = RecordingEdits.Whole(result) with { Quality = selectedQuality, HardwareAcceleration = hwAccel };
                     await Task.Run(() => RecordingExport.Save(result, target, RecordingFormat.Mp4, TimeSpan.Zero,
                         result.Duration, session.Token, edits: quickEdits));
                     result.Session?.Delete();
                     CloseImmediately();
                 }
+                catch (OperationCanceledException) when (session.IsCancellationRequested)
+                {
+                    showPreview(result);
+                    CloseImmediately();
+                }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException or InvalidOperationException)
                 {
                     showPreview(result);
-                    MessageBox.Show($"无法保存到指定位置。可在回放中重新保存。\n{ex.Message}", "YXRL 屏幕录制", MessageBoxButton.OK, MessageBoxImage.Information);
+                    MessageBox.Show(this, $"无法保存到指定位置。可在回放中重新保存。\n{ex.Message}", "YXRL 屏幕录制", MessageBoxButton.OK, MessageBoxImage.Information);
                     CloseImmediately();
+                }
+                finally
+                {
+                    exporting = false;
                 }
             }
             else
@@ -854,6 +945,12 @@ internal sealed class RecordingWindow : Window
         }
         if (stopping)
         {
+            e.Cancel = true;
+            return;
+        }
+        if (exporting)
+        {
+            countdown?.Cancel();
             e.Cancel = true;
             return;
         }

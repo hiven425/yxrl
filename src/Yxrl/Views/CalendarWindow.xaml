@@ -156,7 +156,7 @@
             </DockPanel>
           </StackPanel>
 
-          <Grid x:Name="DaysGrid" Grid.Row="1" AutomationProperties.Name="月历日期" Margin="0,2,0,8"/>
+          <Grid x:Name="DaysGrid" Grid.Row="1" AutomationProperties.Name="月历日期" Margin="0,2,0,8" PreviewMouseWheel="DaysGridWheel"/>
 
           <Border Grid.Row="2" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="10" Padding="11,8">
             <DockPanel>
@@ -165,7 +165,7 @@
                         Padding="9,3" MinHeight="28" Foreground="{DynamicResource Accent}" FontSize="12"
                         ToolTip="展开或收起当日详情" Margin="0,0,4,0"/>
                 <Button x:Name="CaptureEntry" AutomationProperties.Name="截图工具" ToolTip="截图工具" Width="30" Height="30"
-                        Click="CaptureMenuClick" Style="{StaticResource IconButton}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Content="&#xE722;">
+                        Click="CaptureMenuClick" ContextMenuOpening="CaptureMenuOpening" Style="{StaticResource IconButton}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" Content="&#xE722;">
                   <Button.ContextMenu>
                     <ContextMenu>
                       <MenuItem Header="开始截图" Tag="Start" Click="CaptureCommand"/>

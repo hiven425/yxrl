@@ -19,7 +19,7 @@
           <TextBlock Text="当日详情" FontSize="15.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
         </DockPanel>
       </Border>
-      <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <ScrollViewer x:Name="DetailScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="17,15,17,16">
           <DockPanel>
             <Border DockPanel.Dock="Left" Width="54" Height="58" CornerRadius="9" Background="{DynamicResource Paper}"
@@ -72,6 +72,18 @@
                 </Border>
                 <TextBlock x:Name="DayJiFull" Grid.Row="2" Grid.Column="1" FontSize="12.5" LineHeight="19" TextWrapping="Wrap"/>
               </Grid>
+            </StackPanel>
+          </Border>
+
+          <Border Style="{StaticResource GroupCard}" Padding="14,12" Margin="0,12,0,0">
+            <StackPanel>
+              <DockPanel Margin="0,0,0,8">
+                <Button x:Name="AddReminderButton" DockPanel.Dock="Right" Content="+ 新建提醒" Style="{StaticResource SecondaryButton}"
+                        MinHeight="24" Padding="8,2" FontSize="11.5" Foreground="{DynamicResource Accent}" Click="AddReminderClick"/>
+                <TextBlock Text="当日提醒" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              </DockPanel>
+              <StackPanel x:Name="ReminderList"/>
+              <TextBlock x:Name="ReminderEmpty" Text="暂无提醒" Style="{StaticResource Subtle}" FontSize="12"/>
             </StackPanel>
           </Border>
         </StackPanel>

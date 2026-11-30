@@ -68,6 +68,7 @@ internal static class Native
     [DllImport("kernel32", CharSet=CharSet.Unicode)] internal static extern nint GetModuleHandle(string? module);
     [DllImport("user32")] internal static extern bool UnhookWindowsHookEx(nint hook);
     [DllImport("user32")] internal static extern nint CallNextHookEx(nint hook, int code, nint msg, nint data);
+    [DllImport("user32")] internal static extern uint GetWindowThreadProcessId(nint hwnd, out uint processId);
     [DllImport("user32")] internal static extern bool SetForegroundWindow(nint hwnd);
     [DllImport("user32")] internal static extern bool AllowSetForegroundWindow(int process);
     [DllImport("user32")] internal static extern nint GetDC(nint hwnd);

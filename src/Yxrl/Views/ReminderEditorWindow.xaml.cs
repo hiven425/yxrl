@@ -44,8 +44,16 @@ internal partial class ReminderEditorWindow : Window
             var near = now.AddMinutes(15);
             var isToday = date == DateOnly.FromDateTime(now);
             var crossesMidnight = isToday && near.Date != now.Date;
-            TimeField.Text = isToday ? (crossesMidnight ? "23:59" : near.ToString("HH:mm", CultureInfo.InvariantCulture)) : "09:00";
-            LeadField.Text = crossesMidnight ? "0" : "10";
+            if (isToday && now.Hour == 23 && now.Minute >= 59) {
+                var tomorrow = date.AddDays(1);
+                ResultDate = tomorrow;
+                DateField.SelectedDate = tomorrow.ToDateTime(TimeOnly.MinValue);
+                TimeField.Text = "09:00";
+                LeadField.Text = "10";
+            } else {
+                TimeField.Text = isToday ? (crossesMidnight ? "23:59" : near.ToString("HH:mm", CultureInfo.InvariantCulture)) : "09:00";
+                LeadField.Text = crossesMidnight ? "0" : "10";
+            }
         }
         loading = false;
         RefreshPreview();
@@ -55,6 +63,13 @@ internal partial class ReminderEditorWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
+        ApplyChrome();
+    }
+
+    internal void RefreshTheme() => ApplyChrome();
+
+    private void ApplyChrome()
+    {
         if (Theme.ApplyWindowChrome(this, Native.BackdropKind.Mica))
             Background = Brushes.Transparent;
         else

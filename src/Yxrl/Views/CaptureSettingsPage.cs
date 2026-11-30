@@ -47,6 +47,7 @@ internal sealed class CaptureSettingsPage : StackPanel
     private ShotShortcuts keys = new();
     private ShotAction? recording;
     private CancellationTokenSource? testCancel;
+    private Window? hostWindow;
 
     public CaptureOptions Options => new()
     {
@@ -139,6 +140,9 @@ internal sealed class CaptureSettingsPage : StackPanel
         {
             StopRecording();
             keys = new();
+            foreach (var warning in warnings.Values)
+                warning.Visibility = Visibility.Collapsed;
+            SetFeedback("");
             Refresh();
         };
         DockPanel.SetDock(restore, Dock.Right);
@@ -175,6 +179,8 @@ internal sealed class CaptureSettingsPage : StackPanel
             {
                 StopRecording();
                 keys = keys.Bind(action, "");
+                warnings[action].Visibility = Visibility.Collapsed;
+                SetFeedback("");
                 Refresh();
             };
             clearButtons.Add(action, clear);
@@ -354,6 +360,12 @@ internal sealed class CaptureSettingsPage : StackPanel
         trStack.Children.Add(twoCol);
 
         Field(trStack, "API 密钥（可选，留空保留原密钥）", password);
+        clearSecret.Checked += (_, _) =>
+        {
+            password.IsEnabled = false;
+            password.Clear();
+        };
+        clearSecret.Unchecked += (_, _) => password.IsEnabled = true;
         trStack.Children.Add(clearSecret);
 
         testButton.SetResourceReference(StyleProperty, "SecondaryButton");
@@ -369,6 +381,32 @@ internal sealed class CaptureSettingsPage : StackPanel
         Children.Add(Card(trStack));
 
         PreviewKeyDown += CaptureKey;
+        Loaded += (_, _) =>
+        {
+            var owner = Window.GetWindow(this);
+            if (!ReferenceEquals(hostWindow, owner))
+            {
+                if (hostWindow is not null)
+                    hostWindow.Deactivated -= OnHostDeactivated;
+                hostWindow = owner;
+                if (hostWindow is not null)
+                    hostWindow.Deactivated += OnHostDeactivated;
+            }
+        };
+        Unloaded += (_, _) =>
+        {
+            if (hostWindow is not null)
+            {
+                hostWindow.Deactivated -= OnHostDeactivated;
+                hostWindow = null;
+            }
+            StopRecording();
+        };
+        LostKeyboardFocus += (_, _) =>
+        {
+            if (recording is not null && !IsKeyboardFocusWithin)
+                StopRecording();
+        };
         IsVisibleChanged += (_, _) =>
         {
             if (!IsVisible)
@@ -446,7 +484,8 @@ internal sealed class CaptureSettingsPage : StackPanel
         chip.Click += (_, _) =>
         {
             address.Text = url;
-            if (string.IsNullOrWhiteSpace(model.Text))
+            string currentModel = model.Text.Trim();
+            if (string.IsNullOrEmpty(currentModel) || currentModel is "qwen2.5:7b" or "gpt-4o-mini")
                 model.Text = defaultModel;
         };
         return chip;
@@ -548,6 +587,7 @@ internal sealed class CaptureSettingsPage : StackPanel
         model.Text = settings.Translation.Model;
         target.Text = settings.Translation.TargetLanguage;
         password.Clear();
+        password.IsEnabled = true;
         clearSecret.IsChecked = false;
         SetFeedback("");
         foreach (var warning in warnings.Values)
@@ -609,6 +649,8 @@ internal sealed class CaptureSettingsPage : StackPanel
     {
         warnings[action].Text = message;
         warnings[action].Visibility = Visibility.Visible;
+        recorders[action].BringIntoView();
+        warnings[action].BringIntoView();
     }
 
     private void Refresh()
@@ -638,11 +680,16 @@ internal sealed class CaptureSettingsPage : StackPanel
         Refresh();
     }
 
+    private void OnHostDeactivated(object? sender, EventArgs e) => StopRecording();
+
     public void StopRecording()
     {
+        bool wasRecording = recording is not null;
         recording = null;
         if (tools is not null)
             tools.Hotkeys.Recording = null;
+        if (wasRecording && feedback.Text.Contains("Esc 取消", StringComparison.Ordinal))
+            SetFeedback("");
         Refresh();
     }
 

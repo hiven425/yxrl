@@ -398,6 +398,12 @@ internal sealed class RecordingAnnotationOverlay : Window
             owner.SetDrawingMode(false);
         }
 
+        protected override void OnLostMouseCapture(MouseEventArgs e)
+        {
+            base.OnLostMouseCapture(e);
+            owner.EndStroke();
+        }
+
         protected override void OnRender(DrawingContext dc)
         {
             dc.DrawRectangle(background, null, new Rect(0, 0, ActualWidth, ActualHeight));

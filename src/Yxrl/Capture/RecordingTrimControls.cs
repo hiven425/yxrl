@@ -14,6 +14,8 @@ internal sealed class TrimRangeBar : FrameworkElement
     private int dragMode; // 0 = none, 1 = start, 2 = end, 3 = seek
     private int hoverMode;
 
+    public double MinGap { get; set; } = 0.1;
+
     internal event Action<double, double, bool>? RangeChanged;
     internal event Action<double>? SeekRequested;
 
@@ -66,7 +68,7 @@ internal sealed class TrimRangeBar : FrameworkElement
         if (dragMode != 0 && IsMouseCaptured)
         {
             double val = XToValue(pos.X);
-            double minGap = Math.Min(0.1, total * 0.1);
+            double minGap = Math.Min(Math.Max(MinGap, 0.001), total * 0.5);
             if (dragMode == 1)
             {
                 start = Math.Clamp(val, 0, Math.Max(0, end - minGap));
@@ -138,6 +140,16 @@ internal sealed class TrimRangeBar : FrameworkElement
         if (IsMouseCaptured)
             ReleaseMouseCapture();
         InvalidateVisual();
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        if (dragMode != 0)
+        {
+            dragMode = 0;
+            InvalidateVisual();
+        }
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -398,6 +410,18 @@ internal sealed class CropOverlay : FrameworkElement
         }
         if (wasClick)
             CenterClicked?.Invoke();
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+        if (activeEdge is not null || pendingCenterClick)
+        {
+            activeEdge = null;
+            pendingCenterClick = false;
+            movedDuringDrag = false;
+            InvalidateVisual();
+        }
     }
 
     protected override void OnRender(DrawingContext dc)

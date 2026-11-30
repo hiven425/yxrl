@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -130,7 +131,11 @@ internal sealed class ShotWindow : Window
             EnterText = AskTextFallback
         };
         surface.InlineTextRequested += OpenInlineText;
-        surface.SelectionDoubleClicked += () => Run(ImageAction.Copy);
+        surface.SelectionDoubleClicked += () =>
+        {
+            if (recordingSelection) OpenRecorder();
+            else Run(ImageAction.Copy);
+        };
         AutomationProperties.SetName(surface, Selecting ? "截图画布" : "贴图画布");
 
         AutomationProperties.SetName(inlineEditor, "标注文字");
@@ -232,10 +237,15 @@ internal sealed class ShotWindow : Window
 
         PreviewKeyDown += OnPreviewKeyDown;
         PreviewKeyUp += OnPreviewKeyUp;
-        root.PreviewMouseLeftButtonDown += (_, _) =>
+        Deactivated += (_, _) => surface.ShowLoupe = false;
+        root.PreviewMouseLeftButtonDown += (_, e) =>
         {
-            if (inlineHost.Visibility == Visibility.Visible)
-                CommitInlineText();
+            if (inlineHost.Visibility != Visibility.Visible)
+                return;
+            if (e.OriginalSource is DependencyObject src && InsideInlineOrBar(src))
+                return;
+            CommitInlineText();
+            e.Handled = true;
         };
         if (!Selecting)
             HookPinInteractions();
@@ -575,6 +585,17 @@ internal sealed class ShotWindow : Window
         };
     }
 
+    private bool InsideInlineOrBar(DependencyObject? node)
+    {
+        while (node is not null)
+        {
+            if (node == inlineHost || node == toolbar || node == styleBarHost || node == font || node == size)
+                return true;
+            node = VisualTreeHelper.GetParent(node) ?? LogicalTreeHelper.GetParent(node);
+        }
+        return false;
+    }
+
     private void ApplyStyleChange(Color? overrideColor = null)
     {
         if (updatingStyles)
@@ -585,8 +606,10 @@ internal sealed class ShotWindow : Window
         var next = new MarkStyle(selectedColor, selectedSize, bold.IsChecked == true, back.IsChecked == true,
             square.IsChecked == true, italic.IsChecked == true, outline.IsChecked == true, family);
         surface.SetStyle(next);
+        if (inlineHost.Visibility == Visibility.Visible && inlineTarget is not null && surface.SelectedMark is { } updatedMark)
+            inlineTarget = updatedMark;
         SyncInlineEditorStyle();
-        if (overrideColor is not null && inlineHost.Visibility == Visibility.Visible)
+        if (inlineHost.Visibility == Visibility.Visible && !font.IsDropDownOpen && !size.IsDropDownOpen)
             inlineEditor.Focus();
     }
 
@@ -781,6 +804,16 @@ internal sealed class ShotWindow : Window
         root.PreviewMouseRightButtonDown += OnPinRightDown;
         root.PreviewMouseRightButtonUp += OnPinRightUp;
         root.MouseWheel += OnPinWheel;
+        root.MouseLeave += (_, _) => surface.ClearPointer();
+        root.LostMouseCapture += (_, _) =>
+        {
+            borderResizeEdge = null;
+            thumbPanStart = null;
+            rightDragStart = null;
+            rightDragging = false;
+            rightDragPreview = null;
+            surface.DragPreviewRect = null;
+        };
     }
 
     private string? BorderEdgeAt(Point pt)
@@ -803,23 +836,39 @@ internal sealed class ShotWindow : Window
             double dy = (cur.Y - resizeStartCursor.Y) / scale;
             double nx = resizeStartRect.Left, ny = resizeStartRect.Top, nw = resizeStartRect.Width, nh = resizeStartRect.Height;
             if (edge.Contains('e')) nw = resizeStartRect.Width + dx;
-            else if (edge.Contains('w')) { nw = resizeStartRect.Width - dx; nx = resizeStartRect.Right - nw; }
+            else if (edge.Contains('w')) nw = resizeStartRect.Width - dx;
             if (edge.Contains('s')) nh = resizeStartRect.Height + dy;
-            else if (edge.Contains('n')) { nh = resizeStartRect.Height - dy; ny = resizeStartRect.Bottom - nh; }
+            else if (edge.Contains('n')) nh = resizeStartRect.Height - dy;
 
-            if (edge.Length == 2 || edge is "w" or "e")
+            double minW = Math.Max(32, 32 * resizeAspect);
+            double minH = Math.Max(32, 32 / Math.Max(0.01, resizeAspect));
+            if (edge.Length == 2)
             {
-                nw = Math.Max(32, nw);
-                nh = Math.Max(32, nw / resizeAspect);
-                if (edge.Contains('w')) nx = resizeStartRect.Right - nw;
-                if (edge.Contains('n')) ny = resizeStartRect.Bottom - nh;
+                double rw = Math.Abs(nw / Math.Max(1, resizeStartRect.Width) - 1);
+                double rh = Math.Abs(nh / Math.Max(1, resizeStartRect.Height) - 1);
+                if (rh > rw)
+                {
+                    nh = Math.Max(minH, nh);
+                    nw = nh * resizeAspect;
+                }
+                else
+                {
+                    nw = Math.Max(minW, nw);
+                    nh = nw / Math.Max(0.01, resizeAspect);
+                }
+            }
+            else if (edge is "w" or "e")
+            {
+                nw = Math.Max(minW, nw);
+                nh = nw / Math.Max(0.01, resizeAspect);
             }
             else
             {
-                nh = Math.Max(32, nh);
-                nw = Math.Max(32, nh * resizeAspect);
-                if (edge.Contains('n')) ny = resizeStartRect.Bottom - nh;
+                nh = Math.Max(minH, nh);
+                nw = nh * resizeAspect;
             }
+            if (edge.Contains('w')) nx = resizeStartRect.Right - nw;
+            if (edge.Contains('n')) ny = resizeStartRect.Bottom - nh;
             Left = nx;
             Top = ny;
             Width = nw;
@@ -856,12 +905,14 @@ internal sealed class ShotWindow : Window
                 var a = new Point(ox + rStart.X * sx, oy + rStart.Y * sy);
                 var b = new Point(ox + pt.X * sx, oy + pt.Y * sy);
                 rightDragPreview = ShotSelection.Between(a, b).Intersect(surface.Document.Full);
+                surface.DragPreviewRect = rightDragPreview;
             }
             return;
         }
 
         if (!editing)
         {
+            surface.UpdatePointer(e.GetPosition(surface));
             var hoverEdge = BorderEdgeAt(e.GetPosition(this));
             Cursor = hoverEdge switch
             {
@@ -896,21 +947,21 @@ internal sealed class ShotWindow : Window
             return;
         }
 
-        if (thumbnailMode && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && thumbRect is { } tr)
-        {
-            thumbPanStart = e.GetPosition(surface);
-            thumbPanOrigin = tr;
-            root.CaptureMouse();
-            e.Handled = true;
-            return;
-        }
-
         if (e.ClickCount == 2)
         {
             if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
                 ToggleThumbnailMode();
             else
                 Close();
+            e.Handled = true;
+            return;
+        }
+
+        if (thumbnailMode && Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) && thumbRect is { } tr)
+        {
+            thumbPanStart = e.GetPosition(surface);
+            thumbPanOrigin = tr;
+            root.CaptureMouse();
             e.Handled = true;
             return;
         }
@@ -944,11 +995,13 @@ internal sealed class ShotWindow : Window
 
     private void OnPinRightDown(object sender, MouseButtonEventArgs e)
     {
-        if (!thumbnailMode || editing || isPassthrough)
+        if (!thumbnailMode || editing || isPassthrough || isLocked)
             return;
         rightDragStart = e.GetPosition(surface);
         rightDragging = false;
         rightDragPreview = null;
+        surface.DragPreviewRect = null;
+        root.CaptureMouse();
     }
 
     private void OnPinRightUp(object sender, MouseButtonEventArgs e)
@@ -960,6 +1013,9 @@ internal sealed class ShotWindow : Window
         rightDragStart = null;
         rightDragging = false;
         rightDragPreview = null;
+        surface.DragPreviewRect = null;
+        if (root.IsMouseCaptured)
+            root.ReleaseMouseCapture();
         if (dragged)
         {
             suppressingContextMenu = true;
@@ -1061,8 +1117,26 @@ internal sealed class ShotWindow : Window
             passthroughTimer.Stop();
             passthroughTimer.Tick -= CheckPassthroughHover;
         }
-        passthroughBar?.Close();
-        passthroughBar = null;
+        if (passthroughBar is { } bar)
+        {
+            passthroughBar = null;
+            bar.Close();
+        }
+    }
+
+    private (double Left, double Top) ComputePassthroughBarPosition(double barWidth, double barHeight)
+    {
+        var work = Native.MonitorOf(new WindowInteropHelper(this).Handle).Work;
+        double scale = DpiScale();
+        double wLeft = work.Left / scale;
+        double wTop = work.Top / scale;
+        double wRight = work.Right / scale;
+        double wBottom = work.Bottom / scale;
+        double above = Top - barHeight - 4;
+        double y = above >= wTop ? above : Top + Height + 4;
+        double x = Math.Clamp(Left, wLeft, Math.Max(wLeft, wRight - barWidth));
+        y = Math.Clamp(y, wTop, Math.Max(wTop, wBottom - barHeight));
+        return (x, y);
     }
 
     private void ShowPassthroughBar()
@@ -1079,12 +1153,11 @@ internal sealed class ShotWindow : Window
         };
         grip.MouseLeftButtonDown += (_, _) =>
         {
-            passthroughBar?.DragMove();
-            if (passthroughBar is { } bar)
-            {
-                Left = bar.Left;
-                Top = bar.Top + bar.ActualHeight + 4;
-            }
+            if (isLocked || passthroughBar is not { } bar)
+                return;
+            bar.DragMove();
+            Left = bar.Left;
+            Top = bar.Top + bar.ActualHeight + 4;
         };
         var exitBtn = new Button
         {
@@ -1111,7 +1184,8 @@ internal sealed class ShotWindow : Window
         };
         host.SetResourceReference(Border.BackgroundProperty, "SurfaceGlass");
         host.SetResourceReference(Border.BorderBrushProperty, "PanelBorder");
-        passthroughBar = new Window
+        var initialPos = ComputePassthroughBarPosition(140, 30);
+        var barWindow = new Window
         {
             Title = "退出鼠标穿透",
             WindowStyle = WindowStyle.None,
@@ -1123,10 +1197,20 @@ internal sealed class ShotWindow : Window
             ShowActivated = false,
             ShowInTaskbar = false,
             Content = host,
-            Left = Left,
-            Top = Math.Max(0, Top - 34)
+            Left = initialPos.Left,
+            Top = initialPos.Top
         };
-        passthroughBar.Show();
+        barWindow.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(passthroughBar, barWindow))
+                passthroughBar = null;
+        };
+        passthroughBar = barWindow;
+        barWindow.Show();
+        barWindow.UpdateLayout();
+        var pos = ComputePassthroughBarPosition(barWindow.ActualWidth, barWindow.ActualHeight);
+        barWindow.Left = pos.Left;
+        barWindow.Top = pos.Top;
     }
 
     private void CheckPassthroughHover(object? sender, EventArgs e)
@@ -1135,20 +1219,21 @@ internal sealed class ShotWindow : Window
             return;
         var hwnd = new WindowInteropHelper(this).Handle;
         var rect = Native.VisibleRect(hwnd);
-        bool overPin = rect.HasArea && rect.Contains(cur);
+        bool overPin = rect.HasArea && new PixelRect(rect.Left - 8, rect.Top - 8, rect.Right + 8, rect.Bottom + 8).Contains(cur);
         bool overBar = false;
-        if (passthroughBar is not null)
+        if (passthroughBar is { } bar)
         {
-            var barRect = Native.VisibleRect(new WindowInteropHelper(passthroughBar).Handle);
-            overBar = barRect.HasArea && barRect.Contains(cur);
+            var barRect = Native.VisibleRect(new WindowInteropHelper(bar).Handle);
+            overBar = barRect.HasArea && new PixelRect(barRect.Left - 8, barRect.Top - 8, barRect.Right + 8, barRect.Bottom + 8).Contains(cur);
         }
         if (overPin || overBar)
         {
             if (passthroughBar is null) ShowPassthroughBar();
             else if (!passthroughBar.IsVisible)
             {
-                passthroughBar.Left = Left;
-                passthroughBar.Top = Math.Max(0, Top - passthroughBar.ActualHeight - 4);
+                var pos = ComputePassthroughBarPosition(passthroughBar.ActualWidth, passthroughBar.ActualHeight);
+                passthroughBar.Left = pos.Left;
+                passthroughBar.Top = pos.Top;
                 passthroughBar.Show();
             }
         }
@@ -1196,6 +1281,11 @@ internal sealed class ShotWindow : Window
 
     internal void RestoreOriginalSize()
     {
+        if (isLocked)
+        {
+            ShowHud("已锁定，右键解锁");
+            return;
+        }
         double scale = DpiScale();
         Width = Math.Max(20, ActiveContentPixelWidth() / scale);
         Height = Math.Max(20, ActiveContentPixelHeight() / scale);
@@ -1231,6 +1321,11 @@ internal sealed class ShotWindow : Window
 
     private void ToggleEditing()
     {
+        if (!editing && isLocked)
+        {
+            ShowHud("已锁定，右键解锁");
+            return;
+        }
         CommitInlineText();
         editing = !editing;
         if (editing)
@@ -1240,7 +1335,12 @@ internal sealed class ShotWindow : Window
             if (isPassthrough)
                 TogglePassthrough();
             pinSize = new Size(Width, Height);
-            var work = SystemParameters.WorkArea;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            var workPx = hwnd != 0 ? Native.MonitorOf(hwnd).Work : default;
+            double scale = DpiScale();
+            var work = workPx.HasArea
+                ? new Rect(workPx.Left / scale, workPx.Top / scale, workPx.Width / scale, workPx.Height / scale)
+                : SystemParameters.WorkArea;
             double zoom = Math.Max(1, Math.Min(Math.Max(560 / Width, 240 / Height),
                 Math.Min(work.Width * .85 / Width, work.Height * .85 / Height)));
             Width *= zoom;
@@ -1248,10 +1348,15 @@ internal sealed class ShotWindow : Window
             Left = Math.Clamp(Left, work.Left, Math.Max(work.Left, work.Right - Width));
             Top = Math.Clamp(Top, work.Top, Math.Max(work.Top, work.Bottom - Height));
         }
-        else if (pinSize is { } original)
+        else
         {
-            Width = original.Width;
-            Height = original.Height;
+            if (pinSize is { } original)
+            {
+                Width = original.Width;
+                Height = original.Height;
+            }
+            Cursor = Cursors.Arrow;
+            surface.Cursor = Cursors.Arrow;
         }
         surface.UseTool(null);
         UpdateChrome();
@@ -1385,8 +1490,13 @@ internal sealed class ShotWindow : Window
         var rect = surface.Selection;
         var image = Selecting ? surface.Document.Crop(rect) : surface.Document;
         PixelRect? place = desktop is null ? null : rect.Offset(desktop.Bounds.Left, desktop.Bounds.Top);
-        if (tools.Output(this, action, image, place) && Selecting)
-            Close();
+        if (tools.Output(this, action, image, place))
+        {
+            if (Selecting)
+                Close();
+            else if (action is ImageAction.Copy or ImageAction.Save)
+                ShowHud(action == ImageAction.Copy ? "已复制" : "已保存");
+        }
     }
 
     private void RefreshDesktop()
@@ -1409,6 +1519,10 @@ internal sealed class ShotWindow : Window
             if (hwnd != 0)
                 Native.SetWindowPos(hwnd, Native.Topmost, nextFrame.Bounds.Left, nextFrame.Bounds.Top,
                     nextFrame.Bounds.Width, nextFrame.Bounds.Height, Native.NoOwnerZOrder);
+        }
+        catch (Exception ex) when (ex is SystemException or InvalidOperationException)
+        {
+            dimensions.Text = "刷新画面失败";
         }
         finally
         {
@@ -1454,7 +1568,8 @@ internal sealed class ShotWindow : Window
             surface.ShowLoupe = true;
             return;
         }
-        if (surface.ShowLoupe && key is Key.LeftShift or Key.RightShift && !e.IsRepeat)
+        if (surface.ShowLoupe && key is Key.LeftShift or Key.RightShift && !e.IsRepeat
+            && Keyboard.FocusedElement is not TextBoxBase)
         {
             surface.CycleColorFormat();
             e.Handled = true;
@@ -1478,10 +1593,17 @@ internal sealed class ShotWindow : Window
     {
         var mods = Keyboard.Modifiers;
         var key = EffectiveKey(e);
-        if (Keyboard.FocusedElement is TextBox || size.IsDropDownOpen || font.IsDropDownOpen)
+        if (Keyboard.FocusedElement is TextBoxBase || size.IsDropDownOpen || font.IsDropDownOpen)
             return;
         if (key == Key.Escape)
         {
+            if (!Selecting && editing)
+            {
+                if (!surface.ClearSelected())
+                    ToggleEditing();
+                e.Handled = true;
+                return;
+            }
             if (isLocked && !Selecting)
             {
                 ShowHud("已锁定，右键解锁");
@@ -1494,7 +1616,7 @@ internal sealed class ShotWindow : Window
             return;
         }
 
-        if (key == Key.Space && mods == ModifierKeys.None)
+        if (key == Key.Space && mods == ModifierKeys.None && Keyboard.FocusedElement is not (ButtonBase or ComboBox))
         {
             if (Selecting)
             {
@@ -1528,13 +1650,6 @@ internal sealed class ShotWindow : Window
         if (Selecting && key == Key.F5 && mods == ModifierKeys.None)
         {
             RefreshDesktop();
-            e.Handled = true;
-            return;
-        }
-
-        if (Selecting && key == Key.R && mods is ModifierKeys.None or ModifierKeys.Shift)
-        {
-            RestoreSelectionHistory(mods == ModifierKeys.Shift);
             e.Handled = true;
             return;
         }
@@ -1584,6 +1699,13 @@ internal sealed class ShotWindow : Window
             }
         }
 
+        if (Selecting && key == Key.R && mods is ModifierKeys.None or ModifierKeys.Shift)
+        {
+            RestoreSelectionHistory(mods == ModifierKeys.Shift);
+            e.Handled = true;
+            return;
+        }
+
         if (editing && mods == (ModifierKeys.Control | ModifierKeys.Shift) && key == Key.Z)
             surface.ClearAllMarks();
         else if (mods == ModifierKeys.Control && key is Key.Z or Key.Y && editing)
@@ -1595,7 +1717,7 @@ internal sealed class ShotWindow : Window
         else if (Selecting && key == Key.A && (mods == ModifierKeys.Control || mods == (ModifierKeys.Control | ModifierKeys.Shift)))
             surface.SelectScreen(mods.HasFlag(ModifierKeys.Shift));
         else if (Selecting && recordingSelection && key == Key.Enter && mods == ModifierKeys.None
-            && Keyboard.FocusedElement is not Button)
+            && Keyboard.FocusedElement is not (ButtonBase or ComboBox))
             OpenRecorder();
         else if (key == Key.C && (Selecting && mods == ModifierKeys.None || surface.ShowLoupe && mods == ModifierKeys.Alt)
             && surface.PickColor() is { } colorValue)
@@ -1612,7 +1734,7 @@ internal sealed class ShotWindow : Window
                 else ShowHud("剪贴板正忙");
             }
         }
-        else if ((key == Key.Enter && mods == ModifierKeys.None && Keyboard.FocusedElement is not Button) || (mods == ModifierKeys.Control && key == Key.C))
+        else if ((key == Key.Enter && mods == ModifierKeys.None && Keyboard.FocusedElement is not (ButtonBase or ComboBox)) || (mods == ModifierKeys.Control && key == Key.C))
             Run(ImageAction.Copy);
         else if (mods == ModifierKeys.Control && key == Key.S)
             Run(ImageAction.Save);
@@ -1638,13 +1760,25 @@ internal sealed class ShotWindow : Window
         StopPassthroughMonitor();
         if (!Selecting)
         {
+            double s = DpiScale();
+            double restoreWidth = Width;
+            double restoreHeight = Height;
+            if (thumbnailMode && preThumbSize is { Width: > 0, Height: > 0 } origThumb)
+            {
+                restoreWidth = origThumb.Width;
+                restoreHeight = origThumb.Height;
+            }
+            else if (editing && pinSize is { Width: > 0, Height: > 0 } origPin)
+            {
+                restoreWidth = origPin.Width;
+                restoreHeight = origPin.Height;
+            }
             var hwnd = new WindowInteropHelper(this).Handle;
-            var rect = hwnd != 0 ? Native.VisibleRect(hwnd) : default;
+            var rect = hwnd != 0 && !editing && !thumbnailMode ? Native.VisibleRect(hwnd) : default;
             if (!rect.HasArea)
             {
-                double s = DpiScale();
                 rect = new((int)Math.Round(Left * s), (int)Math.Round(Top * s),
-                    (int)Math.Round((Left + Width) * s), (int)Math.Round((Top + Height) * s));
+                    (int)Math.Round((Left + restoreWidth) * s), (int)Math.Round((Top + restoreHeight) * s));
             }
             tools.RememberClosedPin(surface.Document, rect, isPassthrough ? prePassthroughOpacity : pinOpacity);
         }

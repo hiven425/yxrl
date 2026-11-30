@@ -195,6 +195,7 @@ internal sealed class RecordingPreview : Window
         transportDock.Children.Add(timePill);
         transportDock.Children.Add(position);
 
+        trimBar.MinGap = 1.0 / Math.Max(1, clip.Fps);
         trimBar.SetValues(clip.Duration.TotalSeconds, 0, clip.Duration.TotalSeconds, 0);
         trimBar.Margin = new Thickness(0, 6, 0, 0);
         trimBar.RangeChanged += (s, e, draggingStart) =>
@@ -605,20 +606,24 @@ internal sealed class RecordingPreview : Window
                 await QuickExport();
                 return;
             }
-            if (Keyboard.FocusedElement is TextBox || format.IsDropDownOpen || speed.IsDropDownOpen ||
-                progressStyle.IsDropDownOpen || exportQuality.IsDropDownOpen)
+            if (Keyboard.FocusedElement is TextBoxBase ||
+                format.IsDropDownOpen || speed.IsDropDownOpen || progressStyle.IsDropDownOpen || exportQuality.IsDropDownOpen ||
+                mouseSize.IsDropDownOpen || mouseSpeed.IsDropDownOpen || keySize.IsDropDownOpen || keyBgColor.IsDropDownOpen ||
+                progressSize.IsDropDownOpen || progressColor.IsDropDownOpen)
                 return;
             if (e.Key == Key.C && mods == ModifierKeys.Control)
             {
                 e.Handled = true;
                 await CopyExportedFile();
             }
-            else if (e.Key == Key.Space && mods == ModifierKeys.None && play.IsEnabled)
+            else if (e.Key == Key.Space && mods == ModifierKeys.None && play.IsEnabled
+                && Keyboard.FocusedElement is not (ButtonBase or ComboBox))
             {
                 e.Handled = true;
                 TogglePlayback();
             }
-            else if (e.Key is Key.Left or Key.Right && position.IsEnabled)
+            else if (e.Key is Key.Left or Key.Right && position.IsEnabled
+                && Keyboard.FocusedElement is not (Slider or ComboBox))
             {
                 e.Handled = true;
                 double delta = (mods.HasFlag(ModifierKeys.Shift) ? 1.0 : 1.0 / clip.Fps) * (e.Key == Key.Left ? -1 : 1);
@@ -890,7 +895,16 @@ internal sealed class RecordingPreview : Window
         if (export is not null)
             return;
         var kind = (RecordingFormat)format.SelectedIndex;
-        string target = RecordingWindow.UniqueQuickSavePath(kind.ToString().ToLowerInvariant(), prefs.QuickSaveFolder, prefs.OverwriteQuickSave);
+        string target;
+        try
+        {
+            target = RecordingWindow.UniqueQuickSavePath(kind.ToString().ToLowerInvariant(), prefs.QuickSaveFolder, prefs.OverwriteQuickSave);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            SetStatus("无法创建快速保存目录：" + ex.Message, true);
+            return;
+        }
         await RunExport(kind, target, copyToClipboard: false);
     }
 
@@ -901,18 +915,34 @@ internal sealed class RecordingPreview : Window
         var kind = (RecordingFormat)format.SelectedIndex;
         string ext = kind.ToString().ToLowerInvariant();
         string cacheDir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "YXRL", "ClipExports");
-        Directory.CreateDirectory(cacheDir);
+        try
+        {
+            Directory.CreateDirectory(cacheDir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SetStatus("无法准备临时导出目录：" + ex.Message, true);
+            return;
+        }
         string target = System.IO.Path.Combine(cacheDir, $"YXRL-{DateTime.Now:yyyyMMdd-HHmmss-fff}.{ext}");
         bool ok = await RunExport(kind, target, copyToClipboard: true);
         if (ok)
         {
-            var files = new StringCollection { target };
-            Clipboard.SetFileDropList(files);
-            SetStatus($"已复制文件 {System.IO.Path.GetFileName(target)}，可直接粘贴");
+            try
+            {
+                var files = new StringCollection { target };
+                Clipboard.SetFileDropList(files);
+                saved = true;
+                SetStatus($"已复制文件 {System.IO.Path.GetFileName(target)}，可直接粘贴");
+            }
+            catch (ExternalException)
+            {
+                SetStatus("剪贴板正忙，请稍后重试复制。", true);
+                return;
+            }
             PruneExportCache(cacheDir, 10);
             if (closeAfterExport.IsChecked == true)
             {
-                saved = true;
                 forceClose = true;
                 Close();
             }

@@ -611,9 +611,13 @@ const CapturePreview = (function createPreview() {
   function start(pin = null) {
     if (!enabled) return announce("截图工具已关闭");
     if (editor) return;
-    if (!pin && panel && panel.dataset.pinned !== "true" && panel.querySelector(".shot-original")) {
-      panel.remove();
-      panel = null;
+    if (!pin) {
+      desk().querySelectorAll(".shot-panel").forEach(existing => {
+        if (existing.dataset.pinned !== "true" && existing.querySelector(".shot-original")) {
+          existing.remove();
+          if (panel === existing) panel = null;
+        }
+      });
     }
     const layer = element("section", "shot-editor", desk());
     layer.tabIndex = -1;
@@ -1020,13 +1024,13 @@ const CapturePreview = (function createPreview() {
     pin.flashHud(st.thumb ? "缩略图模式 (Shift+拖动平移)" : "退出缩略图");
   }
   function textPanel(shot, translate) {
-    panel?.remove();
+    if (panel && panel.dataset.pinned !== "true") panel.remove();
     panel = element("section", "shot-panel", desk());
     panel.setAttribute("aria-label", "文字面板");
     const layoutBar = shot
       ? `<div class="shot-layout-bar"><div class="shot-layout-left"><span class="shot-bar-label">排版</span><select class="shot-para" aria-label="段落模式"><option value="smart">智能分段</option><option value="merge">合并换行</option><option value="keep">保留换行</option></select><select class="shot-punct" aria-label="标点转换"><option value="keep">原标点</option><option value="cjk">中文标点</option><option value="en">英文标点</option></select><label class="shot-inline-opt"><input type="checkbox" class="shot-nospace">去空格</label><span class="shot-sep" aria-hidden="true"></span><span class="shot-bar-label">字号</span><div class="segments shot-size-seg" role="group" aria-label="字号"><button type="button" data-font-size="small" aria-pressed="false">小</button><button type="button" data-font-size="medium" aria-pressed="true">中</button><button type="button" data-font-size="large" aria-pressed="false">大</button></div></div><div class="shot-layout-right"><label class="shot-pill-toggle"><input type="checkbox" class="shot-show-orig" checked><span>原图</span></label><label class="shot-pill-toggle"><input type="checkbox" class="shot-panel-pin"><span>置顶</span></label></div></div>`
       : `<div class="shot-layout-bar"><div class="shot-layout-left"><span class="shot-bar-label">粘贴或输入文本，使用已配置的模型接口进行翻译</span></div><div class="shot-layout-right"><label class="shot-pill-toggle"><input type="checkbox" class="shot-panel-pin"><span>置顶</span></label></div></div>`;
-    panel.innerHTML = `<header><b>${shot ? "截图提取与翻译" : "粘贴文字翻译"}</b>${button("close-panel", "关闭文字面板", glyphs.close, "shot-btn shot-tool-icon")}</header>${layoutBar}<div class="shot-columns">${shot ? '<div class="shot-original"><div class="shot-col-head"><div class="shot-col-title"><h3>识别原图</h3><span class="shot-count-pill" id="shot-ocr-count"></span></div></div><div class="shot-original-stage"><img alt="识别原图"><canvas></canvas></div><small class="shot-pane-hint">点选或拖框文字块可同步右侧选区</small></div>' : ""}<div class="shot-fields"><div class="shot-col-head"><div class="shot-col-title"><label for="shot-source-area">${shot ? "识别与校对原文" : "原文"}</label><span class="shot-count-pill" id="shot-src-count"></span></div><div class="shot-col-actions">${button("copy-text", "复制原文", "复制原文", "shot-btn secondary")}</div></div><textarea id="shot-source-area" class="shot-source size-medium" rows="4" placeholder="在此校对或输入需要翻译的内容"></textarea><div class="shot-translate-bridge"><label class="shot-bridge-lang"><span>目标语言</span><input class="shot-language" list="shot-lang-presets" value="${e(language)}"></label><datalist id="shot-lang-presets">${languageOptions}</datalist>${button("send", "翻译", "翻译", "shot-btn primary")}</div><div class="shot-col-head"><div class="shot-col-title"><label for="shot-result-area">译文</label><span class="shot-count-pill" id="shot-dst-count"></span></div><div class="shot-col-actions">${button("copy-result", "复制译文", "复制译文", "shot-btn secondary")}</div></div><textarea id="shot-result-area" class="shot-result size-medium" rows="3" readonly placeholder="选择目标语言后点击「翻译」，优先翻译当前选中内容"></textarea></div></div><footer class="shot-panel-footer"><div class="shot-status-wrap"><i class="shot-status-dot" data-state="muted" aria-hidden="true"></i><small role="status" class="shot-status"></small></div><div class="shot-footer-right">${shot ? '<label class="shot-inline-opt"><input type="checkbox" class="shot-copy-close">复制全部后关闭</label>' : ""}<span class="shot-esc-hint">Esc 关闭</span></div></footer>`;
+    panel.innerHTML = `<header><b>${shot ? "截图提取与翻译" : "粘贴文字翻译"}</b>${button("close-panel", "关闭文字面板", glyphs.close, "shot-btn shot-tool-icon")}</header>${layoutBar}<div class="shot-columns">${shot ? '<div class="shot-original"><div class="shot-col-head"><div class="shot-col-title"><h3>识别原图</h3><span class="shot-count-pill" id="shot-ocr-count"></span></div></div><div class="shot-original-stage"><img alt="识别原图"><canvas></canvas></div><small class="shot-pane-hint">点选或拖框文字块可同步右侧选区</small></div>' : ""}<div class="shot-fields"><div class="shot-col-head"><div class="shot-col-title"><label for="shot-source-area">${shot ? "识别与校对原文" : "原文"}</label><span class="shot-count-pill" id="shot-src-count"></span></div><div class="shot-col-actions">${button("copy-text", "复制原文", "复制原文", "shot-btn secondary")}</div></div><textarea id="shot-source-area" class="shot-source size-medium" rows="4" placeholder="在此校对或输入需要翻译的内容"></textarea><div class="shot-translate-bridge"><label class="shot-bridge-lang"><span>目标语言</span><input class="shot-language" list="shot-lang-presets" value="${e(language)}"></label><datalist id="shot-lang-presets">${languageOptions}</datalist>${button("send", "翻译", "翻译", "shot-btn primary")}</div><div class="shot-col-head"><div class="shot-col-title"><label for="shot-result-area">译文</label><span class="shot-count-pill" id="shot-dst-count"></span></div><div class="shot-col-actions">${button("copy-result", "复制译文", "复制译文", "shot-btn secondary")}</div></div><textarea id="shot-result-area" class="shot-result size-medium" rows="3" readonly placeholder="选择目标语言后点击「翻译」，优先翻译当前选中内容"></textarea></div></div><footer class="shot-panel-footer"><div class="shot-status-wrap"><i class="shot-status-dot" data-state="muted" aria-hidden="true"></i><small role="status" class="shot-status"></small></div><div class="shot-footer-right">${shot ? '<label class="shot-inline-opt"><input type="checkbox" class="shot-copy-close">复制全部后关闭</label>' : ""}<span class="shot-esc-hint">Ctrl+Enter 翻译 · Esc 关闭</span></div></footer>`;
 
     const srcArea = panel.querySelector(".shot-source");
     const dstArea = panel.querySelector(".shot-result");
@@ -1149,15 +1153,23 @@ const CapturePreview = (function createPreview() {
         }
       };
     }
-    panel.querySelector(".shot-panel-pin").onchange = ev => {
-      panel.dataset.pinned = String(ev.target.checked);
+    const currentTextPanel = panel;
+    currentTextPanel.querySelector(".shot-panel-pin").onchange = ev => {
+      currentTextPanel.dataset.pinned = String(ev.target.checked);
     };
+    currentTextPanel.addEventListener("keydown", ev => {
+      if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter" && !ev.repeat) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        currentTextPanel.querySelector('[data-shot="send"]')?.click();
+      }
+    });
     updateCounts();
-    panel.setStatus(
+    currentTextPanel.setStatus(
       shot && !shot.words.length ? "演示选区中没有文字" : shot ? `识别完成（${shot.words.length} 处）· 离线图文选区联动` : "请输入或粘贴需要翻译的文字",
       shot && !shot.words.length ? "muted" : "positive",
     );
-    panel.querySelector(translate ? ".shot-language" : ".shot-source").focus();
+    currentTextPanel.querySelector(translate ? ".shot-language" : ".shot-source").focus();
   }
   function openRecognitionMenu(from) {
     menu?.remove();
@@ -1196,7 +1208,7 @@ const CapturePreview = (function createPreview() {
     return paper;
   }
   function recognitionPanel(shot, kind) {
-    panel?.remove();
+    if (panel && panel.dataset.pinned !== "true") panel.remove();
     panel = element("section", "shot-panel shot-recognition-panel", desk());
     panel.setAttribute("aria-label", labels[kind]);
     const view = panel;
@@ -1206,10 +1218,13 @@ const CapturePreview = (function createPreview() {
       table: [["编号", "项目"], ["0012", "会议预约"], ["0013", ""]],
     };
     const canExport = kind !== "formula";
-    view.innerHTML = `<header><b>${labels[kind]}</b>${button("close-panel", "关闭", glyphs.close)}</header>
+    view.innerHTML = `<header><b>${labels[kind]}</b><div class="shot-layout-right"><label class="shot-pill-toggle"><input type="checkbox" class="shot-panel-pin"><span>置顶</span></label>${button("close-panel", "关闭", glyphs.close, "shot-btn shot-tool-icon")}</div></header>
       <div class="shot-columns"><section class="shot-original"><h3>${kind === "document" ? "原图" : "示例原图"}</h3><img alt="识别原图"></section>
       <section class="shot-fields"><h3>识别结果</h3><div class="shot-recognition-editor"></div></section></div>
       <footer><span role="status" class="shot-status">离线原型</span><div class="shot-recognition-actions"></div></footer>`;
+    view.querySelector(".shot-panel-pin").onchange = ev => {
+      view.dataset.pinned = String(ev.target.checked);
+    };
     const original = kind === "document" ? shot.image : recognitionSample(kind, samplesByKind.table);
     view.querySelector("img").src = original.toDataURL();
     const status = view.querySelector("[role=status]");
@@ -2105,7 +2120,12 @@ const CapturePreview = (function createPreview() {
       go("captureSettings");
       return;
     }
-    if (id === "close-panel") { panel?.remove(); panel = null; return; }
+    if (id === "close-panel") {
+      const targetPanel = from?.closest?.(".shot-panel") || panel;
+      targetPanel?.remove();
+      if (targetPanel === panel) panel = desk().querySelector(".shot-panel:last-of-type");
+      return;
+    }
     if (id === "close") {
       if (ed?.selected) { ed.selected = null; draw(); }
       else if (ed) finish();
@@ -2158,36 +2178,39 @@ const CapturePreview = (function createPreview() {
     if (id === "edit-pin") return start(pin);
     if (id === "manual") return textPanel(null, false);
     if (id === "copy-text" || id === "copy-result" || id === "send") {
-      const src = panel.querySelector(id === "copy-result" ? ".shot-result" : ".shot-source");
+      const targetPanel = from?.closest?.(".shot-panel") || panel;
+      if (!targetPanel) return;
+      const src = targetPanel.querySelector(id === "copy-result" ? ".shot-result" : ".shot-source");
       const all = src.selectionStart === src.selectionEnd;
       const value = all ? src.value : src.value.slice(src.selectionStart, src.selectionEnd);
       if (id !== "send") {
         if (value) {
           navigator.clipboard?.writeText(value).catch(() => announce("请选中文字后复制"));
-          panel.setStatus ? panel.setStatus("已复制文字到剪贴板", "positive") : (panel.querySelector(".shot-status").textContent = "已复制文字");
-          if (id === "copy-text" && all && panel.querySelector(".shot-copy-close")?.checked) {
-            panel.remove(); panel = null;
+          targetPanel.setStatus ? targetPanel.setStatus("已复制文字到剪贴板", "positive") : (targetPanel.querySelector(".shot-status").textContent = "已复制文字");
+          if (id === "copy-text" && all && targetPanel.querySelector(".shot-copy-close")?.checked) {
+            targetPanel.remove();
+            if (targetPanel === panel) panel = desk().querySelector(".shot-panel:last-of-type");
           }
         }
         return;
       }
-      language = panel.querySelector(".shot-language").value.trim();
+      language = targetPanel.querySelector(".shot-language").value.trim();
       const map = new Map(samples.flatMap(([a, b]) => [[a, b], [b, a]]));
       const english = /^(en|english|英语|英文)/i.test(language),
         chinese = /^(zh|简体中文|中文|汉语)/i.test(language);
       const lines = value.split("\n");
       const match = (english || chinese) && lines.every((s) => map.has(s));
-      const dstArea = panel.querySelector(".shot-result");
+      const dstArea = targetPanel.querySelector(".shot-result");
       dstArea.value = match
         ? lines.map((s) => /[\u3400-\u9fff]/.test(s) === chinese ? s : map.get(s)).join("\n")
         : "";
       dstArea.dispatchEvent(new Event("input"));
-      const dstCount = panel.querySelector("#shot-dst-count");
-      const copyDstBtn = panel.querySelector('[data-shot="copy-result"]');
+      const dstCount = targetPanel.querySelector("#shot-dst-count");
+      const copyDstBtn = targetPanel.querySelector('[data-shot="copy-result"]');
       if (dstCount) { dstCount.textContent = `${dstArea.value.length} 字`; dstCount.hidden = !dstArea.value.length; }
       if (copyDstBtn) copyDstBtn.disabled = !dstArea.value.length;
       const msg = match ? "翻译完成（离线演示译文）" : "离线原型仅提供示例句译文，桌面版可翻译自定义原文";
-      panel.setStatus ? panel.setStatus(msg, match ? "positive" : "muted") : (panel.querySelector(".shot-status").textContent = msg);
+      targetPanel.setStatus ? targetPanel.setStatus(msg, match ? "positive" : "muted") : (targetPanel.querySelector(".shot-status").textContent = msg);
       return;
     }
     if (names[id] && ed) {

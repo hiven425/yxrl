@@ -6,7 +6,7 @@
         FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="13" Background="{DynamicResource Surface}">
   <DockPanel Margin="14,12">
     <Button DockPanel.Dock="Bottom" Style="{StaticResource PrimaryButton}" Content="知道了" Click="Dismiss"
-            HorizontalAlignment="Right" Margin="0,10,0,0" MinHeight="29" Padding="18,4"/>
+            IsDefault="True" IsCancel="True" HorizontalAlignment="Right" Margin="0,10,0,0" MinHeight="29" Padding="18,4"/>
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <ItemsControl x:Name="Notices">
         <ItemsControl.ItemTemplate>

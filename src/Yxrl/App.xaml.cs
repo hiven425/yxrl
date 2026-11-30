@@ -16,6 +16,7 @@ public partial class App : Application
     private EventWaitHandle? openSignal;
     private RegisteredWaitHandle? listener;
     private bool owner, stopping, firstScan=true, awaitingVisible=true, scanning, otherClock, wantSettings;
+    private int pendingSettingsSection;
     private DateTime nextScan, nextWeather;
     private PixelRect lastPrimary;
     private long lastRenderSecond=-1;
@@ -80,18 +81,23 @@ public partial class App : Application
         panel.RefreshTheme();
         settingsWindow?.RefreshTheme();
         capture?.RefreshTheme();
+        reminderDelivery?.RefreshTheme();
     });
     private ClockAnchor? ActiveAnchor => detected.FirstOrDefault(x=>x.Taskbar==lastBar) ?? detected.FirstOrDefault();
     private void OpenSettings(int section = 0)
     {
         if(stopping) return;
-        if(firstScan) { wantSettings=true; return; }
+        if(firstScan) { pendingSettingsSection = section; wantSettings=true; return; }
         if (panel.FocusReminderEditor()) return;
-        if (settingsWindow is not null) { settingsWindow.SelectSection(section); return; }
-        bool resumeDate = panel.IsVisible;
+        if (settingsWindow is not null) {
+            if (!settingsWindow.IsEnabled) { settingsWindow.BringForward(); return; }
+            settingsWindow.SelectSection(section);
+            return;
+        }
+        bool returnToCalendar = panel.IsVisible;
         if (!panel.IsPinned) panel.Dismiss();
         settingsWindow = new SettingsWindow(store, calendar, weather, capture, ApplySettings,
-            () => panel.Present(ActiveAnchor, resetDate: !resumeDate), ExitCalendar, holidays);
+            returnToCalendar ? () => panel.Present(ActiveAnchor, resetDate: false) : () => { }, ExitCalendar, holidays);
         settingsWindow.Closed += (_, _) => settingsWindow = null;
         UpdateStatus();
         settingsWindow.Present(ActiveAnchor, section);
@@ -197,7 +203,7 @@ public partial class App : Application
                 awaitingVisible=false;
                 requested |= otherClock && detected.Length==0;
             }
-            if(requested || keyConflict) OpenSettings(keyConflict ? CaptureSettingsPage.Section : 0);
+            if(requested || keyConflict) OpenSettings(keyConflict ? CaptureSettingsPage.Section : pendingSettingsSection);
         } finally { scanning=false; }
     }
     private void UpdateStatus()

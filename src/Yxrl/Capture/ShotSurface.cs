@@ -17,6 +17,7 @@ internal sealed class ShotSurface : FrameworkElement
     private static readonly Brush LoupeBg = new SolidColorBrush(Color.FromArgb(232, 22, 30, 38));
     private static readonly Pen LoupeBorder = new(new SolidColorBrush(Color.FromArgb(200, 180, 200, 220)), 1);
     private static readonly Pen PixelGrid = new(new SolidColorBrush(Color.FromArgb(85, 90, 103, 115)), .7);
+    private static readonly Brush DragPreviewFill = new SolidColorBrush(Color.FromArgb(46, 24, 147, 238));
     static ShotSurface()
     {
         Shade.Freeze();
@@ -26,6 +27,7 @@ internal sealed class ShotSurface : FrameworkElement
         LoupeBg.Freeze();
         LoupeBorder.Freeze();
         PixelGrid.Freeze();
+        DragPreviewFill.Freeze();
     }
 
     private DesktopFrame? desktop;
@@ -33,6 +35,7 @@ internal sealed class ShotSurface : FrameworkElement
     private Point anchor;
     private PixelRect before;
     private PixelRect? viewport;
+    private PixelRect? dragPreviewRect;
     private PixelPoint pointerPixel = new(-1, -1);
     private bool showLoupe;
     private int colorFormat;
@@ -55,6 +58,30 @@ internal sealed class ShotSurface : FrameworkElement
             viewport = value;
             InvalidateVisual();
         }
+    }
+    internal PixelRect? DragPreviewRect
+    {
+        get => dragPreviewRect;
+        set
+        {
+            if (dragPreviewRect == value) return;
+            dragPreviewRect = value;
+            InvalidateVisual();
+        }
+    }
+    internal ShotMark? SelectedMark => selected;
+    internal void UpdatePointer(Point viewPoint)
+    {
+        var p = Pixel(viewPoint);
+        int x = Math.Clamp((int)p.X, 0, Math.Max(0, Document.Width - 1));
+        int y = Math.Clamp((int)p.Y, 0, Math.Max(0, Document.Height - 1));
+        pointerPixel = new PixelPoint(x, y);
+        if (showLoupe) InvalidateVisual();
+    }
+    internal void ClearPointer()
+    {
+        pointerPixel = new(-1, -1);
+        if (showLoupe) InvalidateVisual();
     }
     public bool ShowLoupe
     {
@@ -158,7 +185,7 @@ internal sealed class ShotSurface : FrameworkElement
     public string? PickColor()
     {
         var p = desktop is not null ? Pointer() : pointerPixel;
-        if (!IsMouseOver || !Document.Full.Contains(p))
+        if ((desktop is not null && !IsMouseOver) || !Document.Full.Contains(p))
             return null;
         return SamplePixel(p.X, p.Y).Format(colorFormat);
     }
@@ -302,6 +329,11 @@ internal sealed class ShotSurface : FrameworkElement
         var bounds = new Rect(RenderSize);
         if (desktop is null)
         {
+            if (dragPreviewRect is { HasArea: true } dpr)
+            {
+                var dv = ViewRect(dpr);
+                dc.DrawRectangle(DragPreviewFill, Outline, dv);
+            }
             if (showLoupe && Document.Full.Contains(pointerPixel))
                 DrawLoupeAndGuides(dc, bounds, default);
             return;

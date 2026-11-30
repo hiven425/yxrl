@@ -17,6 +17,7 @@ internal partial class CalendarWindow
     public bool FocusReminderEditor()
     {
         if (reminderEditor is null) return false;
+        Desktop.Native.SetForegroundWindow(new System.Windows.Interop.WindowInteropHelper(reminderEditor).Handle);
         reminderEditor.Activate();
         return true;
     }

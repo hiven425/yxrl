@@ -28,6 +28,8 @@ internal sealed class ReminderDelivery : IDisposable
         Tick(this, EventArgs.Empty);
     }
 
+    public void RefreshTheme() => popup?.RefreshTheme();
+
     private void ResetRetry()
     {
         retryAt = DateTimeOffset.MinValue;

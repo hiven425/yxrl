@@ -68,11 +68,19 @@ internal partial class CalendarWindow : Window
         ApplyChrome();
     }
 
+    private void UpdateCaptureMenuItems()
+    {
+        if (CaptureEntry.ContextMenu is not { } menu) return;
+        foreach (MenuItem item in menu.Items)
+            item.IsEnabled = item.Tag is null || (captureTools.Options.Enabled && (!Equals(item.Tag, "RestorePin") || captureTools.HasClosedPins));
+    }
+
+    private void CaptureMenuOpening(object sender, ContextMenuEventArgs e) => UpdateCaptureMenuItems();
+
     private void CaptureMenuClick(object sender, RoutedEventArgs e)
     {
         var menu = CaptureEntry.ContextMenu;
-        foreach (MenuItem item in menu.Items)
-            item.IsEnabled = item.Tag is null || (captureTools.Options.Enabled && (!Equals(item.Tag, "RestorePin") || captureTools.HasClosedPins));
+        UpdateCaptureMenuItems();
         menu.PlacementTarget = CaptureEntry;
         menu.Placement = PlacementMode.Top;
         menu.IsOpen = true;
@@ -85,6 +93,15 @@ internal partial class CalendarWindow : Window
             return;
         }
         var action = Enum.Parse<Capture.ShotAction>(name);
+        if (action is Capture.ShotAction.Start or Capture.ShotAction.Record) {
+            Dismiss();
+            Dispatcher.InvokeAsync(async () => {
+                Native.FlushDwm();
+                await Task.Delay(35);
+                captureTools.Invoke(action);
+            }, System.Windows.Threading.DispatcherPriority.Background);
+            return;
+        }
         Dispatcher.InvokeAsync(() => captureTools.Invoke(action), System.Windows.Threading.DispatcherPriority.ContextIdle);
     }
 
@@ -102,6 +119,7 @@ internal partial class CalendarWindow : Window
         RenderMonth();
         if (IsVisible) Tick(DateTime.Now);
         details?.RefreshTheme();
+        reminderEditor?.RefreshTheme();
     }
 
     private void ApplyChrome()
@@ -257,8 +275,8 @@ internal partial class CalendarWindow : Window
         MaxHeight = area.Height / scale + extraH;
     }
 
-    public void Dismiss() { presented = false; leaveTimeout.Reset(); CloseReminderMenu(); HideDetails(); Hide(); }
-    public void Finish() { presented = false; leaveTimeout.Reset(); CloseReminderMenu(); HideDetails(); Close(); }
+    public void Dismiss() { presented = false; leaveTimeout.Reset(); CloseReminderMenu(); if (CaptureEntry.ContextMenu is not null) CaptureEntry.ContextMenu.IsOpen = false; HideDetails(); Hide(); }
+    public void Finish() { presented = false; leaveTimeout.Reset(); CloseReminderMenu(); if (CaptureEntry.ContextMenu is not null) CaptureEntry.ContextMenu.IsOpen = false; HideDetails(); Close(); }
 
     private void SettingsClick(object sender, RoutedEventArgs e) => openSettings(0);
     private void WeatherClick(object sender, RoutedEventArgs e) => openSettings(2);
@@ -358,7 +376,7 @@ internal partial class CalendarWindow : Window
         if (!IsVisible || resizeArea.Width < 3 || !Native.GetWindowRect(hwnd, out var monthOuter))
             return;
         if (details is null) {
-            details = new(CloseDetails) { Owner = this };
+            details = new(CloseDetails, EditReminder, e => OnKey(this, e)) { Owner = this };
             details.MouseEnter += (_, _) => leaveTimeout.Reset();
             details.Closing += (_, e) => {
                 if (!presented) return;
@@ -386,7 +404,8 @@ internal partial class CalendarWindow : Window
 
     private void UpdateDetails(DayInfo day, int? week)
     {
-        details?.SetDate(store.Current.Calendar.ShowAdjustments ? day : day with { Mark = "" }, week);
+        details?.SetDate(store.Current.Calendar.ShowAdjustments ? day : day with { Mark = "" }, week,
+            reminderStore.ForDate(day.Date).ToArray());
         if (selectedDayButton is not null) AutomationProperties.SetItemStatus(selectedDayButton, "日详情已展开");
     }
 
@@ -451,9 +470,17 @@ internal partial class CalendarWindow : Window
         DetailToggleButton.Content = details?.IsVisible == true ? "收起 ‹" : "详情 ›";
     }
 
+    private void DaysGridWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (e.Delta == 0) return;
+        Move(e.Delta > 0 ? -1 : 1);
+        leaveTimeout.Reset();
+        e.Handled = true;
+    }
+
     private void OnKey(object sender, KeyEventArgs e)
     {
-        if (IsManagingReminder) return;
+        if (IsManagingReminder || CaptureEntry.ContextMenu?.IsOpen == true) return;
         if (e.Key == Key.Escape) {
             if (details?.IsVisible == true) CloseDetails();
             else Dismiss();
@@ -464,10 +491,13 @@ internal partial class CalendarWindow : Window
             case Key.Enter: case Key.Space:
                 if (Keyboard.FocusedElement is ButtonBase btn && !AutomationProperties.GetAutomationId(btn).StartsWith("Day-")) return;
                 ToggleDetails(vm.Selected); break;
-            case Key.Left: Select(vm.Selected.AddDays(-1)); break; case Key.Right: Select(vm.Selected.AddDays(1)); break;
-            case Key.Up: Select(vm.Selected.AddDays(-7)); break; case Key.Down: Select(vm.Selected.AddDays(7)); break;
-            case Key.PageUp: Move(-1); break; case Key.PageDown: Move(1); break;
-            case Key.Home: Select(DateOnly.FromDateTime(DateTime.Now)); break;
+            case Key.Left: Select(vm.Selected.AddDays(-1)); leaveTimeout.Reset(); selectedDayButton?.Focus(); break;
+            case Key.Right: Select(vm.Selected.AddDays(1)); leaveTimeout.Reset(); selectedDayButton?.Focus(); break;
+            case Key.Up: Select(vm.Selected.AddDays(-7)); leaveTimeout.Reset(); selectedDayButton?.Focus(); break;
+            case Key.Down: Select(vm.Selected.AddDays(7)); leaveTimeout.Reset(); selectedDayButton?.Focus(); break;
+            case Key.PageUp: Move(-1); leaveTimeout.Reset(); selectedDayButton?.Focus(); break;
+            case Key.PageDown: Move(1); leaveTimeout.Reset(); selectedDayButton?.Focus(); break;
+            case Key.Home: Select(DateOnly.FromDateTime(DateTime.Now)); leaveTimeout.Reset(); selectedDayButton?.Focus(); break;
             default: return;
         }
         e.Handled = true;

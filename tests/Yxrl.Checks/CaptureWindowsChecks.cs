@@ -242,6 +242,7 @@ internal static class CaptureWindowsChecks
                 VerifyClipboardPins(app, tools, directory);
             VerifyRecordingFrameUi(directory);
             VerifyRecognitionAutoClose(app, tools, fixture, image, liveScreen);
+            VerifyOptimizedFlows(app, tools, store, fixture, image);
             VerifyCalendarMenu(store, tools);
             string source = liveScreen ? "真实 GDI 桌面" : "公开样例像素";
             Console.WriteLine($"{source} / Windows 选区 / 置顶贴图 / OCR，{selected.Width}×{selected.Height} px，DPI {Native.GetDpiForWindow(hwnd)}。");
@@ -872,6 +873,99 @@ internal static class CaptureWindowsChecks
         manual.Close();
         Pump(30);
         Console.WriteLine("通过：连续截图/识别自动关闭未置顶旧识别窗（保留手动翻译与已置顶对比窗）。");
+    }
+
+    private static void VerifyOptimizedFlows(Application app, CaptureTools tools, SettingsStore store, Window fixture, BitmapSource image)
+    {
+        // 1. RecognitionWindow 置顶保护不被新识别自动关闭 + RefreshTheme
+        Check(tools.Output(fixture, ImageAction.Document, new ShotDocument(image), null), "打开文档识别失败");
+        Pump(40);
+        var docWin = app.Windows.OfType<RecognitionWindow>().Single();
+        var docPin = All<ToggleButton>(docWin).Single(b => AutomationProperties.GetName(b) == "置顶");
+        docPin.IsChecked = true;
+        Check(docWin.IsPinned, "文档识别置顶按钮未同步 RecognitionWindow.IsPinned");
+        docWin.RefreshTheme();
+
+        Check(tools.Output(fixture, ImageAction.Ocr, new ShotDocument(image), null), "置顶文档后再打开 OCR 失败");
+        Pump(40);
+        var ocrWin = app.Windows.OfType<TextToolWindow>().Single(w => w.FromCapture);
+        Check(docWin.IsVisible && ocrWin.IsVisible, "已置顶的文档识别窗不应被新 OCR 自动关闭");
+
+        docPin.IsChecked = false;
+        Check(tools.Output(fixture, ImageAction.Ocr, new ShotDocument(image), null), "取消置顶后重开 OCR 失败");
+        Pump(40);
+        Check(!docWin.IsVisible, "取消置顶的文档识别窗应在打开新识别时自动关闭");
+        foreach (var w in app.Windows.OfType<Window>().Where(w => w is TextToolWindow or RecognitionWindow).ToArray())
+            w.Close();
+        Pump(30);
+
+        // 2. TextToolWindow 窄窗布局下译文框可见性
+        var narrowText = new TextToolWindow(tools, new ShotDocument(image), translation: false)
+        {
+            Left = -20000,
+            Top = -20000,
+            ShowActivated = false,
+            Width = 420,
+            Height = 420
+        };
+        narrowText.Show();
+        Pump(60);
+        var dstBox = All<TextBox>(narrowText).Single(b => AutomationProperties.GetName(b) == "译文");
+        Check(dstBox.ActualHeight >= 40, $"窄窗模式下译文框高度不足: {dstBox.ActualHeight}");
+        narrowText.Close();
+
+        // 3. ValuePinWindow 圆角与 RefreshTheme
+        var colorPin = new ValuePinWindow("#0485F7", null) { ShowActivated = false };
+        colorPin.Show();
+        Pump(40);
+        colorPin.RefreshTheme();
+        Check(colorPin.Content is Border && All<Border>(colorPin).Any(b => b.CornerRadius.TopLeft >= 6) &&
+            colorPin.ContextMenu?.Items.OfType<MenuItem>().Any(m => Equals(m.Header, "复制 HEX")) == true,
+            "颜色贴图缺少圆角容器或右键菜单");
+        colorPin.Close();
+
+        // 4. RecordingWindow.UniqueQuickSavePath 非法目录预校验
+        bool threw = false;
+        try { RecordingWindow.UniqueQuickSavePath("mp4", "bad\0dir", false); }
+        catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { threw = true; }
+        Check(threw, "非法快存路径应当抛异常以便上层捕获提示");
+
+        // 5. DayDetailWindow 提醒区展示与空态切换、刷新主题、SettingsPage 清除密钥禁用
+        var cal = new CalendarService(store);
+        var info = cal.Get(new DateOnly(2026, 11, 26));
+        var r1 = DateReminder.Create(Guid.NewGuid(), "项目评审会", info.Date, new TimeOnly(14, 30), 10, TimeZoneInfo.Local);
+        var r2 = DateReminder.Create(Guid.NewGuid(), "已送达提醒测试", info.Date, new TimeOnly(9, 0), 0, TimeZoneInfo.Local) with { DeliveredAt = DateTimeOffset.Now };
+        var detail = new DayDetailWindow(() => { }, (_, _) => { }, _ => { });
+        detail.SetDate(info, 48, [r1, r2]);
+        var remList = (StackPanel)detail.FindName("ReminderList");
+        var remEmpty = (TextBlock)detail.FindName("ReminderEmpty");
+        Check(remList.Children.Count == 2 && remEmpty.Visibility == Visibility.Collapsed, "日详情未展示当日两条提醒");
+        detail.SetDate(info, 48, []);
+        Check(remList.Children.Count == 0 && remEmpty.Visibility == Visibility.Visible, "无提醒时未切换为空态提示");
+        detail.RefreshTheme();
+        detail.Close();
+
+        var reminderPopup = new ReminderPopup();
+        reminderPopup.RefreshTheme();
+        reminderPopup.Close();
+        var guide = new ClockFormatGuide();
+        guide.RefreshTheme();
+        guide.Close();
+        var remStore = new ReminderStore(store.DirectoryPath);
+        var editor = new ReminderEditorWindow(remStore, info.Date, null);
+        editor.RefreshTheme();
+        editor.Close();
+
+        var settingsPage = new CaptureSettingsPage();
+        settingsPage.Load(store.Current, tools);
+        var clearCheck = All<CheckBox>(settingsPage).Single(c => Equals(c.Content, "删除此地址已保存的密钥"));
+        var pwdBox = Child<PasswordBox>(settingsPage)!;
+        clearCheck.IsChecked = true;
+        Check(!pwdBox.IsEnabled, "勾选删除密钥后应禁用密钥输入框");
+        clearCheck.IsChecked = false;
+        Check(pwdBox.IsEnabled, "取消勾选删除密钥后应恢复密钥输入框");
+
+        Console.WriteLine("通过：文档置顶保护、TextToolWindow 窄窗、ValuePinWindow 圆角、DayDetail 提醒列表、提醒与设置刷新主题。");
     }
 
     private static T? Child<T>(DependencyObject node)

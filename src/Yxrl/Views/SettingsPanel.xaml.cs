@@ -22,6 +22,7 @@ internal partial class SettingsPanel : UserControl
     private bool loading = true;
     private bool micaEnabled;
     private string? saveError;
+    private ClockFormatGuide? formatGuide;
     private CancellationTokenSource? search;
     public string Status { get => StatusText.Text; set => StatusText.Text = value; }
 
@@ -79,6 +80,7 @@ internal partial class SettingsPanel : UserControl
     {
         SetMicaEnabled(micaEnabled);
         WeatherPreviewIcon.RefreshTheme();
+        formatGuide?.RefreshTheme();
         Tick(DateTime.Now);
     }
 
@@ -92,6 +94,7 @@ internal partial class SettingsPanel : UserControl
     public void LoadDraft(int section = 0)
     {
         loading = true;
+        saveError = null;
         var s = store.Current;
         CapturePage.Load(s,capture);
         var c = s.Calendar;
@@ -146,6 +149,7 @@ internal partial class SettingsPanel : UserControl
     private void UpdateSection()
     {
         if (Nav.SelectedItem is not ListBoxItem selected) return;
+        saveError = null;
         PageTitle.Text = AutomationProperties.GetName(selected);
         ClockPage.Visibility = Nav.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
         CalendarPage.Visibility = Nav.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
@@ -208,8 +212,13 @@ internal partial class SettingsPanel : UserControl
     }
     private void ShowFormatGuide(object sender, RoutedEventArgs e)
     {
-        var guide = new ClockFormatGuide { Owner = Window.GetWindow(this) };
-        guide.ShowDialog();
+        if (formatGuide is { IsVisible: true }) {
+            formatGuide.Activate();
+            return;
+        }
+        formatGuide = new ClockFormatGuide { Owner = Window.GetWindow(this) };
+        formatGuide.Closed += (_, _) => formatGuide = null;
+        formatGuide.ShowDialog();
     }
 
     public void Tick(DateTime now)
@@ -262,6 +271,7 @@ internal partial class SettingsPanel : UserControl
 
     private void SaveClick(object sender, RoutedEventArgs e)
     {
+        saveError = null;
         try { capture.Save(Draft(true),CapturePage.EditedSecret); CancelSearch(); saved(); }
         catch (Capture.ShotBindingException ex) { SelectSection(CaptureSettingsPage.Section); CapturePage.ShowConflict(ex.Action,ex.Message); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or System.ComponentModel.Win32Exception) {

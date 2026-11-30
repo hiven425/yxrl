@@ -11,17 +11,26 @@ internal sealed record ReminderNotice(string Title, string Details);
 internal partial class ReminderPopup : Window
 {
     private readonly ObservableCollection<ReminderNotice> entries = [];
+    private bool autoPlacing, userMoved;
 
     public ReminderPopup()
     {
         InitializeComponent();
         if (Theme.AppIcon is { } appIcon) Icon = appIcon;
         Notices.ItemsSource = entries;
+        LocationChanged += (_, _) => { if (IsLoaded && !autoPlacing) userMoved = true; };
     }
 
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
+        ApplyChrome();
+    }
+
+    internal void RefreshTheme() => ApplyChrome();
+
+    private void ApplyChrome()
+    {
         if (Theme.ApplyWindowChrome(this, Native.BackdropKind.Mica))
             Background = Brushes.Transparent;
         else
@@ -47,9 +56,20 @@ internal partial class ReminderPopup : Window
         int height = Math.Min((int)Math.Round((180 + Math.Min(3, entries.Count - 1) * 68) * dpiScale),
             Math.Max(1, area.Height - 2 * pad));
         int x = area.Right - width - pad, y = area.Bottom - height - pad;
-        Native.SetWindowPos(hwnd, Native.Topmost, x, y, width, height, Native.NoActivate);
-        if (!IsVisible) Show();
-        Native.SetWindowPos(hwnd, Native.Topmost, x, y, width, height, Native.NoActivate);
+        if (userMoved && IsVisible && Native.GetWindowRect(hwnd, out var cur)) {
+            var curMonitor = Native.MonitorOf(hwnd).Work;
+            var clampArea = curMonitor.HasArea ? curMonitor : area;
+            x = Math.Clamp(cur.Left, clampArea.Left, Math.Max(clampArea.Left, clampArea.Right - width));
+            y = Math.Clamp(cur.Top, clampArea.Top, Math.Max(clampArea.Top, clampArea.Bottom - height));
+        }
+        autoPlacing = true;
+        try {
+            Native.SetWindowPos(hwnd, Native.Topmost, x, y, width, height, Native.NoActivate);
+            if (!IsVisible) Show();
+            Native.SetWindowPos(hwnd, Native.Topmost, x, y, width, height, Native.NoActivate);
+        } finally {
+            autoPlacing = false;
+        }
     }
 
     private void Dismiss(object sender, RoutedEventArgs e) => Close();

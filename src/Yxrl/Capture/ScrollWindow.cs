@@ -61,7 +61,7 @@ internal sealed class ScrollWindow : Window
     private readonly RecordingRegionFrame regionFrame;
     internal RecordingRegionFrame RegionFrame => regionFrame;
     private ScrollStitch stitch = new(horizontal: false);
-    private bool positioned, busy, closed, micaEnabled, autoScrolling;
+    private bool positioned, busy, closed, micaEnabled, autoScrolling, revertingAxis;
     private int unchangedAutoTicks;
 
     public ScrollWindow(PixelRect area, Action<BitmapSource> showPin, LongShotPreferences? prefs = null,
@@ -228,7 +228,12 @@ internal sealed class ScrollWindow : Window
         autoScrollBtn.Click += (_, _) => ToggleAutoScroll();
         cropHeadBtn.Click += (_, _) => ApplyCropHead();
         cropTailBtn.Click += (_, _) => ApplyCropTail();
-        resetBtn.Click += async (_, _) => await ResetCapture();
+        resetBtn.Click += async (_, _) =>
+        {
+            if (stitch.Strips.Count <= 1 ||
+                MessageBox.Show(this, "是否清空当前已拼接的长截图并重新开始？", Title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
+                await ResetCapture();
+        };
         finish.Click += async (_, _) => await Complete();
         copyBtn.Click += async (_, _) => await CopyResult();
         saveBtn.Click += async (_, _) => await SaveResult(quick: false);
@@ -236,10 +241,20 @@ internal sealed class ScrollWindow : Window
         ocrBtn.Click += async (_, _) => await RunOcr();
         axis.SelectionChanged += async (_, _) =>
         {
+            if (revertingAxis)
+                return;
+            if (stitch.Strips.Count > 1 &&
+                MessageBox.Show(this, "切换滚动方向会清空当前已拼接的长截图，是否继续？", Title, MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            {
+                revertingAxis = true;
+                try { axis.SelectedIndex = stitch.Horizontal ? 1 : 0; }
+                finally { revertingAxis = false; }
+                return;
+            }
             UpdateCropLabels();
             await ResetCapture();
         };
-        automatic.Click += (_, _) => timer.IsEnabled = positioned && automatic.IsChecked == true;
+        automatic.Click += (_, _) => timer.IsEnabled = positioned && !autoScrolling && automatic.IsChecked == true;
         timer.Tick += async (_, _) => await Read(manual: false);
         autoScrollTimer.Tick += async (_, _) => await StepAutoScroll();
         SourceInitialized += (_, _) =>
@@ -369,7 +384,8 @@ internal sealed class ScrollWindow : Window
 
     private void AddStripImage(BitmapSource image)
     {
-        double scale = Math.Min(1, 286.0 / (stitch.Horizontal ? image.PixelHeight : image.PixelWidth));
+        double limit = stitch.Horizontal ? 168.0 : 286.0;
+        double scale = Math.Min(1, limit / (stitch.Horizontal ? image.PixelHeight : image.PixelWidth));
         strips.Children.Add(new Image
         {
             Source = image,
@@ -384,7 +400,8 @@ internal sealed class ScrollWindow : Window
         preview.UpdateLayout();
         if (stitch.LastStrip is { } sample && stitch.LastMatched && stitch.TotalLength > 0)
         {
-            double scale = Math.Min(1, 286.0 / (stitch.Horizontal ? sample.PixelHeight : sample.PixelWidth));
+            double limit = stitch.Horizontal ? 168.0 : 286.0;
+            double scale = Math.Min(1, limit / (stitch.Horizontal ? sample.PixelHeight : sample.PixelWidth));
             double offsetPx = stitch.CurrentOffset * scale;
             double lenPx = Math.Max(4, stitch.ViewportLength * scale);
             if (stitch.Horizontal)
@@ -449,6 +466,7 @@ internal sealed class ScrollWindow : Window
             StopAutoScroll("已停止自动滚动");
             return;
         }
+        timer.Stop();
         autoScrolling = true;
         unchangedAutoTicks = 0;
         autoScrollBtn.Content = "停止滚动";
@@ -469,6 +487,8 @@ internal sealed class ScrollWindow : Window
         autoScrollBtn.SetResourceReference(Control.BorderBrushProperty, "PanelBorder");
         autoScrollBtn.SetResourceReference(Control.ForegroundProperty, "Ink");
         regionFrame.UpdateState(RecordingFrameState.Scrolling, badgeLabel: "长截图区域");
+        if (!closed && positioned && !busy && automatic.IsChecked == true)
+            timer.Start();
         if (!string.IsNullOrEmpty(reason) && !closed)
         {
             status.Text = reason;
@@ -487,6 +507,9 @@ internal sealed class ScrollWindow : Window
             return;
         }
         Native.SendMouseWheel(stitch.Horizontal ? 120 : -120, stitch.Horizontal);
+        await Task.Delay(140);
+        if (!autoScrolling || closed)
+            return;
         var result = await Read(manual: false);
         if (!autoScrolling || closed)
             return;
@@ -628,10 +651,18 @@ internal sealed class ScrollWindow : Window
             {
                 status.Text = "无法生成长截图。 " + ex.Message;
                 statusDot.SetResourceReference(Shape.FillProperty, "Danger");
+            }
+        }
+        finally
+        {
+            busy = false;
+            if (!closed)
+            {
                 next.IsEnabled = axis.IsEnabled = resetBtn.IsEnabled = true;
-                SetActionButtonsEnabled(true);
+                SetActionButtonsEnabled(stitch.LastStrip is not null);
                 UpdateCropButtons();
-                busy = false;
+                if (positioned && !autoScrolling)
+                    timer.IsEnabled = automatic.IsChecked == true;
             }
         }
     }
@@ -669,6 +700,8 @@ internal sealed class ScrollWindow : Window
             next.IsEnabled = axis.IsEnabled = resetBtn.IsEnabled = true;
             SetActionButtonsEnabled(stitch.LastStrip is not null);
             UpdateCropButtons();
+            if (!closed && positioned && !autoScrolling)
+                timer.IsEnabled = automatic.IsChecked == true;
         }
     }
 
@@ -705,6 +738,8 @@ internal sealed class ScrollWindow : Window
             next.IsEnabled = axis.IsEnabled = resetBtn.IsEnabled = true;
             SetActionButtonsEnabled(stitch.LastStrip is not null);
             UpdateCropButtons();
+            if (!closed && positioned && !autoScrolling)
+                timer.IsEnabled = automatic.IsChecked == true;
         }
     }
 
@@ -760,6 +795,8 @@ internal sealed class ScrollWindow : Window
             next.IsEnabled = axis.IsEnabled = resetBtn.IsEnabled = true;
             SetActionButtonsEnabled(stitch.LastStrip is not null);
             UpdateCropButtons();
+            if (!closed && positioned && !autoScrolling)
+                timer.IsEnabled = automatic.IsChecked == true;
         }
     }
 }

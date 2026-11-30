@@ -187,6 +187,17 @@ internal sealed class TextToolWindow : Window
             InvalidateVisual();
             e.Handled = true;
         }
+
+        protected override void OnLostMouseCapture(MouseEventArgs e)
+        {
+            base.OnLostMouseCapture(e);
+            if (dragStart is not null)
+            {
+                dragStart = null;
+                dragRect = Rect.Empty;
+                InvalidateVisual();
+            }
+        }
     }
 
     private readonly TextBox source = Editor("原文"), result = Editor("译文");
@@ -208,17 +219,19 @@ internal sealed class TextToolWindow : Window
         Margin = new Thickness(11, 8, 11, 8),
         IsHitTestVisible = false
     };
-    private readonly OcrImageCanvas imageCanvas = new() { MinHeight = 160, Cursor = Cursors.Cross };
+    private readonly OcrImageCanvas imageCanvas = new() { MinHeight = 96, Cursor = Cursors.Cross };
     private readonly Grid columns = new();
     private readonly Border leftCard, rightCard, topBar;
     private readonly Button translate, recognize, copySource, copyResult;
     private readonly BitmapSource? displayInput, ocrInput;
     private readonly CaptureTools tools;
+    private readonly bool preferTranslation;
     private readonly CancellationTokenSource life = new();
+    private CancellationTokenSource? translateCts;
     private OcrDocument? document;
     private IReadOnlyList<OcrSpan> currentSpans = [];
     private string formattedText = "";
-    private bool busy, syncingSelection, micaEnabled;
+    private bool busy, syncingSelection, micaEnabled, closed;
     private int selectedLineCount;
     internal bool FromCapture => ocrInput is not null;
     internal bool IsPinned => pinTopmost.IsChecked == true;
@@ -226,6 +239,7 @@ internal sealed class TextToolWindow : Window
     public TextToolWindow(CaptureTools tools, ShotDocument? image, bool translation)
     {
         this.tools = tools;
+        preferTranslation = translation;
         Title = image is null ? "YXRL 粘贴文字翻译" : translation ? "YXRL 截图翻译" : "YXRL 提取文字";
         if (Theme.AppIcon is { } appIcon) Icon = appIcon;
         Width = image is null ? 560 : 900;
@@ -327,7 +341,7 @@ internal sealed class TextToolWindow : Window
         var bottomRight = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (image is not null)
             bottomRight.Children.Add(closeAfterCopy);
-        var escHint = new TextBlock { Text = "Esc 关闭", FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+        var escHint = new TextBlock { Text = "Ctrl+Enter 翻译 · Esc 关闭", FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
         escHint.SetResourceReference(TextBlock.ForegroundProperty, "Faint");
         bottomRight.Children.Add(escHint);
         DockPanel.SetDock(bottomRight, Dock.Right);
@@ -387,9 +401,9 @@ internal sealed class TextToolWindow : Window
 
         // Right Card: Flexible 2-stage editor + translation bridge strip
         var rightGrid = new Grid();
-        rightGrid.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star), MinHeight = 96 });
+        rightGrid.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star), MinHeight = 72 });
         rightGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        rightGrid.RowDefinitions.Add(new() { Height = new GridLength(0.92, GridUnitType.Star), MinHeight = 90 });
+        rightGrid.RowDefinitions.Add(new() { Height = new GridLength(0.92, GridUnitType.Star), MinHeight = 70 });
 
         // Row 0: Source text section
         var srcPane = new DockPanel();
@@ -419,7 +433,13 @@ internal sealed class TextToolWindow : Window
             language.Items.Add(preset);
         language.Text = tools.Translation.TargetLanguage;
         AutomationProperties.SetName(language, "目标语言");
-        translate = CompactActionButton("翻译", () => _ = Translate(), primary: true, margin: new Thickness(0));
+        translate = CompactActionButton("翻译", () =>
+        {
+            if (translateCts is not null)
+                CancelTranslation();
+            else
+                _ = Translate();
+        }, primary: true, margin: new Thickness(0));
         translate.Padding = new Thickness(16, 4, 16, 4);
         translate.MinHeight = 30;
         var openSettings = CompactActionButton("翻译设置", tools.OpenSettings, margin: new Thickness(8, 0, 0, 0));
@@ -449,7 +469,7 @@ internal sealed class TextToolWindow : Window
         // Row 2: Translation output section
         var dstPane = new DockPanel();
         var dstHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center };
-        copyResult = CompactActionButton("复制译文", () => Copy(result, allowCloseAll: false), margin: new Thickness(0));
+        copyResult = CompactActionButton("复制译文", () => Copy(result, allowCloseAll: true), margin: new Thickness(0));
         copyResult.IsEnabled = false;
         DockPanel.SetDock(copyResult, Dock.Right);
         dstHeader.Children.Add(copyResult);
@@ -517,14 +537,30 @@ internal sealed class TextToolWindow : Window
         };
         Closed += (_, _) =>
         {
+            closed = true;
+            translateCts?.Cancel();
+            translateCts?.Dispose();
+            translateCts = null;
             life.Cancel();
             life.Dispose();
         };
-        KeyDown += (_, e) =>
+        PreviewKeyDown += (_, e) =>
         {
+            if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                if (!busy)
+                    _ = Translate();
+                e.Handled = true;
+                return;
+            }
             if (e.Key == Key.Escape)
             {
-                Close();
+                if (language.IsDropDownOpen || paragraphMode.IsDropDownOpen || punctuationMode.IsDropDownOpen)
+                    return;
+                if (translateCts is not null)
+                    CancelTranslation();
+                else
+                    Close();
                 e.Handled = true;
             }
         };
@@ -552,9 +588,9 @@ internal sealed class TextToolWindow : Window
         bool split = showLeft && ActualWidth >= 660;
         Grid.SetColumn(rightCard, split ? 1 : 0);
         Grid.SetRow(rightCard, showLeft && !split ? 1 : 0);
-        columns.ColumnDefinitions[0].Width = split ? new GridLength(1, GridUnitType.Star) : new GridLength(1, GridUnitType.Star);
+        columns.ColumnDefinitions[0].Width = new GridLength(1, GridUnitType.Star);
         columns.ColumnDefinitions[1].Width = split ? new GridLength(1.18, GridUnitType.Star) : new GridLength(0);
-        columns.RowDefinitions[0].Height = split ? new GridLength(1, GridUnitType.Star) : showLeft ? new GridLength(0.75, GridUnitType.Star) : new GridLength(1, GridUnitType.Star);
+        columns.RowDefinitions[0].Height = split ? new GridLength(1, GridUnitType.Star) : showLeft ? new GridLength(0.58, GridUnitType.Star) : new GridLength(1, GridUnitType.Star);
         columns.RowDefinitions[1].Height = split ? new GridLength(0) : showLeft ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         rightCard.Margin = split ? new Thickness(10, 0, 0, 0) : showLeft ? new Thickness(0, 10, 0, 0) : new Thickness(0);
     }
@@ -670,7 +706,7 @@ internal sealed class TextToolWindow : Window
         int selLen = source.SelectionLength;
         sourceBadge.Text = selLen > 0 ? $"已选 {selLen} 字" : $"{srcLen} 字";
         sourceBadgePill.Visibility = srcLen > 0 ? Visibility.Visible : Visibility.Collapsed;
-        copySource.IsEnabled = !busy && srcLen > 0;
+        copySource.IsEnabled = srcLen > 0;
 
         int dstLen = result.Text.Length;
         resultBadge.Text = $"{dstLen} 字";
@@ -749,7 +785,14 @@ internal sealed class TextToolWindow : Window
             return;
         var matching = currentSpans.Where(s => lineIndices.Contains(s.LineIndex) && s.Length > 0).ToArray();
         if (matching.Length == 0)
+        {
+            selectedLineCount = 0;
+            syncingSelection = true;
+            try { source.Select(source.SelectionStart, 0); }
+            finally { syncingSelection = false; }
+            UpdateCounts();
             return;
+        }
         selectedLineCount = matching.Select(s => s.LineIndex).Distinct().Count();
         int minStart = matching.Min(s => s.Start);
         int maxEnd = matching.Max(s => s.Start + s.Length);
@@ -783,31 +826,42 @@ internal sealed class TextToolWindow : Window
             if (allowCloseAll && all && closeAfterCopy.IsChecked == true)
                 Close();
         }
-        catch (COMException)
+        catch (ExternalException)
         {
             SetStatusState("剪贴板正在使用，请重试。", "Danger");
         }
     }
 
-    private void SetBusy(bool value, string message, string dotBrushKey = "Accent")
+    private void SetBusy(bool value, string message, string dotBrushKey = "Accent", bool translating = false)
     {
         busy = value;
-        translate.IsEnabled = recognize.IsEnabled = !value;
+        recognize.IsEnabled = !value;
+        translate.Content = translating && value ? "取消翻译" : "翻译";
+        translate.IsEnabled = !value || translating;
         source.IsReadOnly = value;
         SetStatusState(message, dotBrushKey);
         UpdateCounts();
     }
 
+    private void CancelTranslation()
+    {
+        if (translateCts is { } pending && !pending.IsCancellationRequested)
+        {
+            pending.Cancel();
+            SetStatusState("正在取消翻译…", "Muted");
+        }
+    }
+
     private async Task Recognize()
     {
-        if (busy || ocrInput is null)
+        if (closed || busy || ocrInput is null)
             return;
         var token = life.Token;
         SetBusy(true, "正在本机识别文字…", "Accent");
         try
         {
             var doc = await tools.Ocr.ReadDocumentAsync(ocrInput, token);
-            if (token.IsCancellationRequested)
+            if (closed || token.IsCancellationRequested)
                 return;
             document = doc;
             selectedLineCount = 0;
@@ -819,45 +873,67 @@ internal sealed class TextToolWindow : Window
             try { source.Text = formatted.Text; }
             finally { syncingSelection = false; }
             result.Clear();
-            SetBusy(false, doc.Lines.Count == 0 ? "没有识别到文字，可重新框选或手动输入。" : $"识别完成（{doc.Lines.Count} 段），可在左图划选或在右侧校对。", doc.Lines.Count == 0 ? "Muted" : "Positive");
-            source.Focus();
+            string doneMessage = doc.Lines.Count == 0
+                ? "没有识别到文字，可重新框选或手动输入。"
+                : preferTranslation
+                    ? $"识别完成（{doc.Lines.Count} 段），按 Ctrl+Enter 或点击「翻译」"
+                    : $"识别完成（{doc.Lines.Count} 段），可在左图划选或在右侧校对。";
+            SetBusy(false, doneMessage, doc.Lines.Count == 0 ? "Muted" : "Positive");
+            if (preferTranslation && doc.Lines.Count > 0)
+                translate.Focus();
+            else
+                source.Focus();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or Microsoft.ML.OnnxRuntime.OnnxRuntimeException or TypeInitializationException or DllNotFoundException or ArgumentException)
         {
-            if (!token.IsCancellationRequested)
+            if (!closed && !token.IsCancellationRequested)
                 SetBusy(false, "本机 OCR 失败，可重试。" + ex.GetBaseException().Message, "Danger");
         }
     }
 
     private async Task Translate()
     {
-        if (busy)
+        if (closed || busy)
             return;
         var text = source.SelectionLength > 0 ? source.SelectedText : source.Text;
-        var token = life.Token;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(life.Token);
+        translateCts = cts;
+        var token = cts.Token;
         result.Clear();
-        SetBusy(true, "正在翻译…", "Accent");
+        SetBusy(true, "正在翻译…", "Accent", translating: true);
         try
         {
             var options = tools.Translation;
             var endpoint = options.Endpoint() ?? throw new FormatException("请先打开「翻译设置」，填写 API 基础地址和模型名。");
             var translated = await tools.Translator.Translate(options, text, language.Text, TranslationCredential.Read(endpoint), token);
-            if (!token.IsCancellationRequested)
+            if (!closed && !token.IsCancellationRequested)
             {
                 result.Text = translated;
                 SetBusy(false, "翻译完成。", "Positive");
             }
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
+            if (!closed && !life.IsCancellationRequested)
+                SetBusy(false, "已取消翻译。", "Muted");
         }
         catch (Exception ex) when (ex is FormatException or HttpRequestException or OperationCanceledException or IOException or JsonException or Win32Exception or InvalidDataException)
         {
-            if (!token.IsCancellationRequested)
+            if (!closed && !life.IsCancellationRequested)
                 SetBusy(false, ex is OperationCanceledException ? "翻译超时，请重试。" : ex is JsonException ? "翻译服务返回了无法识别的响应。" : ex.Message, "Danger");
+        }
+        finally
+        {
+            if (ReferenceEquals(translateCts, cts))
+            {
+                translateCts = null;
+                if (!closed && busy)
+                    SetBusy(false, status.Text, "Muted");
+            }
+            cts.Dispose();
         }
     }
 }
