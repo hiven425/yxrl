@@ -16,6 +16,10 @@ const SettingsPages = (function () {
   function section(title, body) {
     return `<section class="option-group"><h3>${title}</h3>${body}</section>`;
   }
+  function holidayStatus(check) {
+    return check === "checking" ? "正在同步…" :
+      check === "complete" ? "离线演示 · 2026、2027 年均为第 1 版" : "离线演示 · 已内置 2026、2027 年安排";
+  }
   function calendar(state) {
     const c = state.calendar,
       t = (key, title, extra) => toggle("calendar", key, title, c[key], extra);
@@ -56,7 +60,11 @@ const SettingsPages = (function () {
     return V.settingsFrame(
       "日历设置",
       "calendarSettings",
-      group + cli + section("日程内容", `<div class="agenda-styles">${cards}</div>`),
+      group + `<section class="option-group" aria-labelledby="holiday-heading">
+        <div class="holiday-row"><h3 id="holiday-heading">官方放假调休</h3>
+        <button type="button" class="text-button" data-action="sync-holidays"${state.holidayCheck === "checking" ? " disabled" : ""}>立即同步</button></div>
+        <p class="holiday-status muted" role="status" data-holiday-status>${holidayStatus(state.holidayCheck)}</p>
+      </section>` + cli + section("日程内容", `<div class="agenda-styles">${cards}</div>`),
     );
   }
   function general(state) {
@@ -96,5 +104,5 @@ const SettingsPages = (function () {
       title = setup ? "启用隐私锁" : mode === "disable" ? "关闭隐私锁" : "解锁个人日历";
     return `<form id="pin-form"><div class="panel-head"><h2>${title}</h2>${V.button("dismiss", "关闭", "close")}</div><div class="form-body"><p class="muted">${setup ? "输入本次演示专用的 4 至 8 位数字。刷新页面后清除。" : "请输入本次演示设置的 PIN。"}</p><label class="field">演示 PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" minlength="4" maxlength="8" autocomplete="off" required></label>${setup ? '<label class="field">再输入一次<input name="confirmation" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" autocomplete="off" required></label>' : ""}<p class="form-error" role="alert"></p><div class="form-actions"><button class="secondary" type="button" data-action="dismiss">取消</button><button class="primary" type="submit">${setup ? "启用" : title}</button></div></div></form>`;
   }
-  return { calendar, general, weekForm, soundForm, pinForm, categories, tones };
+  return { calendar, general, holidayStatus, weekForm, soundForm, pinForm, categories, tones };
 })();

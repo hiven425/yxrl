@@ -15,6 +15,7 @@ internal partial class SettingsPanel : UserControl
     public void StopRecording()=>CapturePage.StopRecording();
     private readonly CalendarService calendar;
     private readonly WeatherService weather;
+    private readonly HolidaySync? holidays;
     private readonly Action saved, back, quit;
     private readonly ClockStyleGallery gallery = new();
     private City? city;
@@ -31,14 +32,35 @@ internal partial class SettingsPanel : UserControl
         DependencyProperty.Register(nameof(NavigationColumns), typeof(int), typeof(SettingsPanel), new PropertyMetadata(1));
     public int NavigationColumns => (int)GetValue(NavigationColumnsProperty);
 
-    public SettingsPanel(SettingsStore store, CalendarService calendar, WeatherService weather, Capture.CaptureTools capture, Action saved, Action back, Action quit)
+    public SettingsPanel(SettingsStore store, CalendarService calendar, WeatherService weather, Capture.CaptureTools capture,
+        Action saved, Action back, Action quit, HolidaySync? holidays)
     {
         this.capture=capture;
+        this.holidays = holidays;
         (this.store, this.calendar, this.weather, this.saved, this.back, this.quit) = (store, calendar, weather, saved, back, quit);
         InitializeComponent();
         Preset.ItemsSource = gallery.Tiles;
         Target.ItemsSource = calendar.Rules;
         WeekStart.ItemsSource = "日一二三四五六".Select(x => "星期" + x).ToArray();
+        RefreshHolidayStatus();
+    }
+
+    internal void RefreshHolidayStatus()
+    {
+        if (holidays is null) {
+            HolidayCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var year = DateTime.Now.Year;
+        SyncHolidays.IsEnabled = !holidays.IsChecking;
+        HolidaySummary.Text = holidays.IsChecking ? "正在同步…" :
+            holidays.LastChecked is { } checkedAt ? $"最近检查 {checkedAt.ToLocalTime():yyyy-MM-dd HH:mm}" : "等待首次检查";
+        HolidayYears.Text = holidays.Describe(year) + "\n" + holidays.Describe(year + 1);
+    }
+
+    private async void SyncHolidaysClick(object sender, RoutedEventArgs e)
+    {
+        if (holidays is not null) await holidays.CheckAsync(DateTimeOffset.Now, force: true);
     }
 
     internal void SetMicaEnabled(bool enabled)

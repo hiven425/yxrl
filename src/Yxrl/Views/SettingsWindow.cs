@@ -13,7 +13,7 @@ internal sealed class SettingsWindow : Window
     internal SettingsPanel Page { get; }
 
     public SettingsWindow(SettingsStore store, CalendarService calendar, WeatherService weather, Capture.CaptureTools capture,
-        Action applied, Action back, Action quit)
+        Action applied, Action back, Action quit, HolidaySync? holidays = null)
     {
         Title = "YXRL 设置";
         if (Theme.AppIcon is { } appIcon) Icon = appIcon;
@@ -26,7 +26,7 @@ internal sealed class SettingsWindow : Window
         WindowStartupLocation = WindowStartupLocation.Manual;
 
         void ReturnToMonth() { Close(); back(); }
-        Page = new SettingsPanel(store, calendar, weather, capture, () => { applied(); ReturnToMonth(); }, ReturnToMonth, quit);
+        Page = new SettingsPanel(store, calendar, weather, capture, () => { applied(); ReturnToMonth(); }, ReturnToMonth, quit, holidays);
         Content = Page;
         Closed += (_, _) => { Page.CancelSearch(); Page.StopRecording(); };
         KeyDown += (_, e) => {

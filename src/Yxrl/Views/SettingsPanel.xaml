@@ -169,6 +169,18 @@
                 <CheckBox x:Name="Hour12" Content="使用 12 小时制" Checked="DraftChanged" Unchecked="DraftChanged"/>
               </StackPanel>
             </Border>
+            <Border x:Name="HolidayCard" Style="{StaticResource GroupCard}" Margin="0,10,0,0">
+              <StackPanel>
+                <DockPanel Margin="0,0,0,4">
+                  <Button x:Name="SyncHolidays" DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}"
+                          Content="立即同步" Click="SyncHolidaysClick" Margin="8,0,0,0" Padding="10,3" MinHeight="27"/>
+                  <TextBlock Text="官方放假调休" Style="{StaticResource GroupTitle}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                </DockPanel>
+                <TextBlock x:Name="HolidaySummary" Style="{StaticResource Subtle}" FontSize="12"
+                           AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Margin="0,0,0,4"/>
+                <TextBlock x:Name="HolidayYears" TextWrapping="Wrap"/>
+              </StackPanel>
+            </Border>
             <Border Style="{StaticResource GroupCard}" Margin="0,10,0,0">
               <StackPanel>
                 <TextBlock Text="星期与周数" Style="{StaticResource GroupTitle}" Margin="0,0,0,8"/>

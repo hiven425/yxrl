@@ -1550,6 +1550,19 @@ dialog::backdrop {
   justify-content: flex-end;
   margin-top: 1px;
 }
+.holiday-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.holiday-row h3,
+.holiday-status {
+  margin: 0;
+}
+.holiday-status {
+  font-size: 12px;
+}
 .agenda-styles {
   display: grid;
   grid-template-columns: 1fr 1fr;

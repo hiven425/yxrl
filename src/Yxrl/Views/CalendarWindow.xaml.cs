@@ -275,6 +275,11 @@ internal partial class CalendarWindow : Window
         RenderWeather(store.Current.City, weather.Read(store.Current.City), new DateTimeOffset(now));
     }
 
+    internal void RefreshHolidayMarks()
+    {
+        if (IsVisible) RenderMonth();
+    }
+
     private void RenderWeather(City? place, WeatherReading? reading, DateTimeOffset now)
     {
         if (place is null) {
@@ -381,7 +386,7 @@ internal partial class CalendarWindow : Window
 
     private void UpdateDetails(DayInfo day, int? week)
     {
-        details?.SetDate(day, week);
+        details?.SetDate(store.Current.Calendar.ShowAdjustments ? day : day with { Mark = "" }, week);
         if (selectedDayButton is not null) AutomationProperties.SetItemStatus(selectedDayButton, "日详情已展开");
     }
 
@@ -571,7 +576,8 @@ internal partial class CalendarWindow : Window
                     BorderThickness = new Thickness(cell.IsSelected && !cell.IsToday ? 1.2 : 1),
                     ToolTip = $"{date:yyyy-MM-dd} {info.LunarDate} {info.Festivals}".TrimEnd()
                 };
-                AutomationProperties.SetName(button, $"{date:yyyy年M月d日} {info.Festivals} {info.Mark}".Trim());
+                var accessibleMark = opt.ShowAdjustments ? info.Mark : "";
+                AutomationProperties.SetName(button, $"{date:yyyy年M月d日} {info.Festivals} {accessibleMark}".Trim());
                 AutomationProperties.SetAutomationId(button, $"Day-{date:yyyy-MM-dd}");
                 AttachReminderMenu(button, host, date, cell.IsToday);
                 if (cell.IsSelected) selectedDayButton = button;

@@ -247,6 +247,7 @@ const CalendarModel = (() => {
       scrollStart: null,
       dateReminders: [],
       calendarPinned: false,
+      holidayCheck: "initial",
       calendar: {
         showLunar: true,
         showAdjustments: true,

@@ -595,6 +595,20 @@
     const body = `<p>示例命令省略分类参数，将使用「${V.e(label)}」。</p><p><code>Yxrl.exe add --title "项目讨论" --date ${state.selected} --time 09:00</code></p><div class="form-actions"><button class="secondary" type="button" data-action="dismiss">取消</button><button class="primary" type="button" data-action="run-cli">在原型中创建</button></div>`;
     showDialog(simpleDialog("命令行默认分类", body));
   }
+  function syncHolidays() {
+    const session = state;
+    function showStatus(check) {
+      session.holidayCheck = check;
+      const status = $("[data-holiday-status]");
+      if (!status) return;
+      status.textContent = SettingsPages.holidayStatus(check);
+      $('[data-action="sync-holidays"]').disabled = check === "checking";
+    }
+    showStatus("checking");
+    setTimeout(() => {
+      if (state === session) showStatus("complete");
+    }, 350);
+  }
   const actions = {
     "calendar-pin": () => {
       state.calendarPinned = !state.calendarPinned;
@@ -637,6 +651,7 @@
         ),
       ),
     reset: resetDemo,
+    "sync-holidays": syncHolidays,
     "week-range": () => showDialog(SettingsPages.weekForm(state.calendar.weekRange), '[name="from"]'),
     "reset-range": () => {
       state.calendar.weekRange = null;

@@ -28,6 +28,7 @@ public partial class App : Application
     private DispatcherTimer? timer;
     private SettingsStore store=null!;
     private CalendarService calendar=null!;
+    private HolidaySync holidays=null!;
     private WeatherService weather=null!;
     private CalendarWindow panel=null!;
     private ReminderDelivery? reminderDelivery;
@@ -49,11 +50,19 @@ public partial class App : Application
         wantSettings = e.Args.Contains("--settings", StringComparer.OrdinalIgnoreCase);
         Theme.Apply();
         var directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yxrl");
-        store=new(directory); store.Load(); calendar=new(store); weather=new(directory); weather.Load();
+        store=new(directory); store.Load();
+        holidays = new HolidaySync(directory);
+        calendar = new CalendarService(store, holidays.Schedules);
+        weather=new(directory); weather.Load();
         var reminders = new ReminderStore(directory);
         reminders.Load();
         capture=new(store,()=>OpenSettings(CaptureSettingsPage.Section));
         panel=new(store,calendar,weather,reminders,section=>OpenSettings(section),capture);
+        holidays.ScheduleChanged += () => {
+            calendar.InvalidateHolidayMarks();
+            panel.RefreshHolidayMarks();
+        };
+        holidays.StatusChanged += () => settingsWindow?.Page.RefreshHolidayStatus();
         panel.IsVisibleChanged += (_, _) => mouse?.ObserveDesktopClicks(panel.IsVisible);
         reminderDelivery = new(reminders, () => ActiveAnchor?.Taskbar ?? Native.FindWindow("Shell_TrayWnd", null));
         listener=ThreadPool.RegisterWaitForSingleObject(openSignal,(_,_)=>Dispatcher.BeginInvoke(()=>OpenSettings()),null,Timeout.Infinite,false);
@@ -82,7 +91,7 @@ public partial class App : Application
         bool resumeDate = panel.IsVisible;
         if (!panel.IsPinned) panel.Dismiss();
         settingsWindow = new SettingsWindow(store, calendar, weather, capture, ApplySettings,
-            () => panel.Present(ActiveAnchor, resetDate: !resumeDate), ExitCalendar);
+            () => panel.Present(ActiveAnchor, resetDate: !resumeDate), ExitCalendar, holidays);
         settingsWindow.Closed += (_, _) => settingsWindow = null;
         UpdateStatus();
         settingsWindow.Present(ActiveAnchor, section);
@@ -152,6 +161,8 @@ public partial class App : Application
             if(panel.IsVisible) panel.Tick(now);
             if(settingsWindow is { IsVisible: true, WindowState: not WindowState.Minimized })
                 settingsWindow.Page.Tick(now);
+            var checkTime = new DateTimeOffset(now);
+            if (holidays.ShouldCheck(checkTime)) _ = holidays.CheckAsync(checkTime);
         }
         if(store.Current.City is { } city && weatherRequest is null && utc>=nextWeather) RefreshWeather(city);
     }
@@ -229,6 +240,7 @@ public partial class App : Application
         if(owner) {
             capture?.Dispose();
             reminderDelivery?.Dispose();
+            holidays?.Dispose();
             SystemEvents.UserPreferenceChanged-=PreferenceChanged;
             listener?.Unregister(null); mouse?.Dispose(); weatherRequest?.Cancel(); weather?.Dispose();
             if(panel is not null) panel.Finish();

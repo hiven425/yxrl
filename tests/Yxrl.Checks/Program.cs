@@ -28,6 +28,12 @@ Console.WriteLine("通过：月历指针离开 5 秒边界与重新进入后计�
 var directory = Directory.CreateTempSubdirectory("yxrl-check-");
 try
 {
+    if (args.Contains("--holidays-live")) {
+        await HolidayChecks.VerifyLive(directory.FullName);
+        return;
+    }
+    await HolidayChecks.Verify(directory.FullName);
+    if (args.Contains("--holidays")) return;
     ReminderChecks.Verify(directory.FullName);
     await CaptureChecks.Run(directory.FullName,args);
     if(args.Contains("--weather")) {

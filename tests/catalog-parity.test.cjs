@@ -23,9 +23,14 @@ test("原生时钟、月历与离线原型使用相同的内置节日规则", ()
 });
 
 test("两版对年度通知覆盖的每个日期给出相同的休班标记", () => {
+  const years = [2026, 2027].map((year) => {
+    const schedule = JSON.parse(fs.readFileSync(path.join(root, "data/holidays", year + ".json"), "utf8"));
+    assert.equal(schedule.year, year);
+    return schedule;
+  });
   for (let day = "2026-01-01"; day <= "2027-12-31"; day = reference.plusDays(day, 1)) {
-    const native = data.workdays.includes(day) ? "班" :
-      data.breaks.some(([first, last]) => first <= day && day <= last) ? "休" : "";
+    const native = years.some((schedule) => schedule.workdays.includes(day)) ? "班" :
+      years.some((schedule) => schedule.breaks.some(([first, last]) => first <= day && day <= last)) ? "休" : "";
     assert.equal(native, reference.dayMark(day), day);
   }
 });

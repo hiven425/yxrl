@@ -33,26 +33,32 @@ internal sealed record DayInfo(DateOnly Date, Lunar.Lunar Lunar, string Festival
 }
 internal sealed class CalendarService
 {
-    private sealed record Catalog(FestivalRule[] Festivals, DateOnly[][] Breaks, DateOnly[] Workdays);
-    private readonly Catalog catalog;
+    private sealed record Catalog(FestivalRule[] Festivals);
+    private readonly IReadOnlyDictionary<int, HolidaySchedule> holidays;
     private readonly Dictionary<DateOnly, DayInfo> days = [];
     private (DateOnly Date, string? Target, string Result)? lastCountdown;
     public FestivalRule[] Rules { get; }
     public static readonly DateOnly First = new(1901, 1, 1), Last = new(2099, 12, 31);
-    public CalendarService(SettingsStore? settings = null)
+    public CalendarService(SettingsStore? settings = null, IReadOnlyDictionary<int, HolidaySchedule>? holidays = null)
     {
         using var stream = typeof(CalendarService).Assembly.GetManifestResourceStream("Yxrl.Calendar.CalendarData.json")!;
-        catalog = JsonSerializer.Deserialize<Catalog>(stream, SettingsStore.Json)!;
+        var catalog = JsonSerializer.Deserialize<Catalog>(stream, SettingsStore.Json)!;
+        this.holidays = holidays ?? HolidaySchedule.Bundled;
         Rules = settings is null ? catalog.Festivals :
             catalog.Festivals.Concat(settings.CustomRules).Where(x => !settings.Disabled.Contains(x.Id)).ToArray();
     }
+    public void InvalidateHolidayMarks() => days.Clear();
+
+    private string? HolidayMark(DateOnly day, int noticeYear) =>
+        holidays.TryGetValue(noticeYear, out var schedule) && schedule.Marks.TryGetValue(day, out var mark) ? mark : null;
+
     public static string Weekday(DateOnly day) => "周" + "日一二三四五六"[(int)day.DayOfWeek];
     public DayInfo Get(DateOnly day)
     {
         if (days.TryGetValue(day, out var info)) return info;
         var lunar = new Solar(day.Year, day.Month, day.Day).Lunar;
         var names = string.Join("、", Rules.Where(x => x.Matches(day, lunar)).Select(x => x.Name));
-        var mark = catalog.Workdays.Contains(day) ? "班" : catalog.Breaks.Any(r => r[0] <= day && day <= r[1]) ? "休" : "";
+        var mark = HolidayMark(day, day.Year) ?? (day.Month == 12 ? HolidayMark(day, day.Year + 1) : null) ?? "";
         if (days.Count > 600) days.Clear();
         return days[day] = new DayInfo(day, lunar, names, mark);
     }
