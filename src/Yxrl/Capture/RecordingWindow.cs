@@ -68,7 +68,6 @@ internal sealed class RecordingWindow : Window
     private readonly RecordingRegionFrame regionFrame;
     private readonly RecordingAnnotationOverlay annotationOverlay;
     internal RecordingRegionFrame RegionFrame => regionFrame;
-    internal RecordingAnnotationOverlay AnnotationOverlay => annotationOverlay;
     private RecordingInput? inputCapture;
     private int cameraRotation;
     private bool paused, abandoned, restarted, closing, forceClose, placeOk, stopping, micaEnabled;

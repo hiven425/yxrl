@@ -103,7 +103,6 @@ internal sealed class ShotWindow : Window
     public bool Selecting => desktop is not null;
     internal double PinOpacity => pinOpacity;
     internal bool IsLocked => isLocked;
-    internal bool IsPassthrough => isPassthrough;
     internal bool IsThumbnailMode => thumbnailMode;
 
     public ShotWindow(CaptureTools tools, ShotDocument document, DesktopFrame? desktop = null,
