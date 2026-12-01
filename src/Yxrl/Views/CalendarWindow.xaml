@@ -174,7 +174,10 @@
                       <MenuItem Header="钉住剪贴板内容" Tag="Clipboard" Click="CaptureCommand"/>
                       <MenuItem Header="恢复关闭的贴图" Tag="RestorePin" Click="CaptureCommand"/>
                       <MenuItem Header="粘贴文字翻译" Tag="Translate" Click="CaptureCommand"/>
-                      <MenuItem Header="截图与翻译设置" Click="CaptureCommand"/>
+                      <Separator/>
+                      <MenuItem Header="截图与录屏设置" Click="OpenCaptureSettings"/>
+                      <MenuItem Header="翻译设置" Click="OpenTranslationSettings"/>
+                      <MenuItem Header="快捷键设置" Click="OpenShortcutSettings"/>
                     </ContextMenu>
                   </Button.ContextMenu>
                 </Button>

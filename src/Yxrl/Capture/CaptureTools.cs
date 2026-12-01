@@ -70,7 +70,7 @@ internal sealed class CaptureTools : IDisposable
     {
         if (!Options.Enabled)
         {
-            Feedback("截图工具已关闭，可在「截图与翻译」设置中开启。");
+            Feedback("截图工具已关闭，可在「截图与录屏」设置中开启。");
             return;
         }
 
@@ -233,7 +233,7 @@ internal sealed class CaptureTools : IDisposable
     {
         if (!Options.Enabled)
         {
-            Feedback("截图工具已关闭，可在「截图与翻译」设置中开启。");
+            Feedback("截图工具已关闭，可在「截图与录屏」设置中开启。");
             return;
         }
         if (recorder is not null)

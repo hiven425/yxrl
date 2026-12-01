@@ -150,30 +150,20 @@ const CapturePreview = (function createPreview() {
   function button(id, label, short = label, cls = "shot-btn") {
     return `<button type="button" class="${cls}" data-shot="${id}" aria-label="${label}" title="${label}">${short}</button>`;
   }
-  function settings() {
-    const rows = Object.entries(keys)
-      .map(([id, key]) => {
-        const isGlobal = ["start", "clipboard", "restorePin", "pauseRecord"].includes(id);
-        const rec = recording === id;
-        return `<div class="shot-setting-row"><span class="shot-setting-title">${labels[id]}<em class="shot-scope" data-global="${isGlobal}">${isGlobal ? "全局" : "工具内"}</em></span><div class="shot-row-controls">${button("record-" + id, labels[id] + "快捷键", rec ? "请按快捷键…" : e(key || "未设置"), "shot-btn shot-keycap" + (rec ? " is-recording" : ""))}${button("clear-" + id, "停用" + labels[id], "停用", "shot-btn secondary")}</div></div>`;
-      })
-      .join("");
+  function captureSettings() {
     const countOpts = (n, sel) => Array.from({ length: n }, (_, i) => i + 1).map(v => `<option value="${v}"${v === sel ? " selected" : ""}>${v}</option>`).join("");
     const mergeOpts = [1, 2, 3, 5, 8, 10, 15, 20, 30, 50].map(v => `<option value="${v}"${v === recPrefs.maxCharMerge ? " selected" : ""}>${v}</option>`).join("");
     return settingsFrame(
-      "截图与翻译",
+      "截图与录屏",
       "captureSettings",
-      `<section class="option-group"><div class="option-row"><span class="option-label shot-enable-label"><strong>启用截图工具</strong><small class="shot-status">开启后可通过全局快捷键（Ctrl+1 截图、Ctrl+2 贴图、Ctrl+3 恢复）与月历入口呼出</small></span><label class="shot-switch-wrap"><input id="shot-enabled" type="checkbox" class="shot-switch-input" ${enabled ? "checked" : ""} aria-label="启用截图工具"><span class="shot-switch-track" aria-hidden="true"><i></i></span></label></div><div class="shot-ocr-banner"><i aria-hidden="true"></i><span>已内置 PP-OCRv5 离线文字识别模型，无需网络或 API 即可直接提取与校对中英文。</span></div></section>
-       <section class="option-group shot-shortcuts-group" data-enabled="${enabled}"><div class="shot-group-head"><div><h3>快捷键</h3><small class="shot-status">点击按键帽后按下新组合键，按 Esc 取消录入</small></div>${button("restore", "恢复默认快捷键", "恢复默认快捷键", "shot-btn secondary")}</div>${rows}</section>
-       <section class="option-group"><div class="shot-group-head"><div><h3>录屏与长截图</h3><small class="shot-status">配置录屏编码、键鼠提示、快速保存目录与长截图默认行为</small></div>${button("test-hw", "测试硬件加速", "测试硬件加速", "shot-btn secondary")}</div>
+      `<section class="option-group"><div class="option-row"><span class="option-label shot-enable-label"><strong>启用截图工具</strong><small class="shot-status">开启后可通过全局快捷键（Ctrl+1 截图、Ctrl+2 贴图、Ctrl+3 恢复）与月历底栏入口呼出</small></span><label class="shot-switch-wrap"><input id="shot-enabled" type="checkbox" class="shot-switch-input" ${enabled ? "checked" : ""} aria-label="启用截图工具"><span class="shot-switch-track" aria-hidden="true"><i></i></span></label></div><div class="shot-ocr-banner"><i aria-hidden="true"></i><span>已内置 PP-OCRv5 离线文字识别模型，无需网络或 API 即可直接提取与校对中英文。</span></div></section>
+       <section class="option-group"><div class="shot-group-head"><div><h3>录屏设置</h3><small class="shot-status">配置录屏编码、键鼠动效、快速保存目录与重名处理</small></div>${button("test-hw", "测试硬件加速", "测试硬件加速", "shot-btn secondary")}</div>
          <div class="shot-rec-pref-grid">
            <label class="shot-inline-opt"><input id="rec-pref-hw" type="checkbox" ${recPrefs.hw ? "checked" : ""}>默认开启硬件加速</label>
            <label class="shot-inline-opt"><input id="rec-pref-closeafter" type="checkbox" ${recPrefs.closeAfter ? "checked" : ""}>导出后关闭回放窗口</label>
            <label class="shot-inline-opt"><input id="rec-pref-hidetoolbar" type="checkbox" ${recPrefs.hideToolbar ? "checked" : ""}>录制时控制条免入画</label>
            <label class="shot-inline-opt"><input id="rec-pref-simplifymouse" type="checkbox" ${recPrefs.simplifyMouse ? "checked" : ""}>简化连续鼠标波纹</label>
            <label class="shot-inline-opt"><input id="rec-pref-capturechars" type="checkbox" ${recPrefs.captureChars ? "checked" : ""}>采集普通字符键</label>
-           <label class="shot-inline-opt"><input id="rec-pref-autocrop" type="checkbox" ${recPrefs.autoCropReverse ? "checked" : ""}>长截图回滚自动裁剪</label>
-           <label class="shot-inline-opt"><input id="rec-pref-scrollkeys" type="checkbox" ${recPrefs.scrollShortcuts ? "checked" : ""}>长截图响应单键快捷键</label>
          </div>
          <div class="shot-rec-pref-nums">
            <label class="field">按键历史条数<select id="rec-pref-keyhistory">${countOpts(10, recPrefs.keyHistory)}</select></label>
@@ -186,7 +176,39 @@ const CapturePreview = (function createPreview() {
          </div>
          <div class="shot-api-test-row"><span class="shot-api-status" data-tone="${recPrefs.hwStatus.tone}">${e(recPrefs.hwStatus.text)}</span></div>
        </section>
-       <section class="option-group"><div class="shot-group-head"><div><h3>翻译服务（可选）</h3><small class="shot-status">兼容 OpenAI Chat Completions 接口，密钥保存在 Windows 凭据管理器。</small></div><div class="shot-preset-chips">${button("preset-ollama", "填充 Ollama 本机默认参数", "Ollama 本机", "shot-btn secondary shot-preset-chip")}${button("preset-openai", "填充 OpenAI 官方模板", "OpenAI", "shot-btn secondary shot-preset-chip")}</div></div><div class="shot-api-grid"><label class="field span-2">API 基础地址<input id="shot-url" placeholder="http://localhost:11434/v1" value="${e(endpoint)}"></label><label class="field">模型名<input id="shot-model" placeholder="qwen2.5:7b" value="${e(model)}"></label><label class="field">默认目标语言<input id="shot-default-lang" list="shot-default-lang-options" placeholder="简体中文" value="${e(language)}"><datalist id="shot-default-lang-options">${languageOptions}</datalist></label><label class="field span-2">API 密钥（可选）<input type="password" autocomplete="off" placeholder="原型使用演示样例，桌面版存本机凭据" disabled></label></div><div class="shot-api-test-row">${button("test-api", "测试连接", "测试连接", "shot-btn secondary")}<span class="shot-api-status" data-tone="${apiStatus.tone}">${e(apiStatus.text)}</span></div></section>`,
+       <section class="option-group"><div class="shot-group-head"><div><h3>长截图设置</h3><small class="shot-status">配置长截图拼接与键盘快捷操作行为</small></div></div>
+         <div class="shot-rec-pref-grid">
+           <label class="shot-inline-opt"><input id="rec-pref-autocrop" type="checkbox" ${recPrefs.autoCropReverse ? "checked" : ""}>长截图回滚自动裁剪</label>
+           <label class="shot-inline-opt"><input id="rec-pref-scrollkeys" type="checkbox" ${recPrefs.scrollShortcuts ? "checked" : ""}>长截图响应单键快捷键</label>
+         </div>
+       </section>`,
+    );
+  }
+  function translationSettings() {
+    return settingsFrame(
+      "翻译",
+      "translationSettings",
+      `<section class="option-group"><div class="shot-group-head"><div><h3>翻译服务</h3><small class="shot-status">兼容 OpenAI Chat Completions 接口，密钥保存在 Windows 凭据管理器。</small></div><div class="shot-preset-chips">${button("preset-ollama", "填充 Ollama 本机默认参数", "Ollama 本机", "shot-btn secondary shot-preset-chip")}${button("preset-openai", "填充 OpenAI 官方模板", "OpenAI", "shot-btn secondary shot-preset-chip")}</div></div><div class="shot-api-grid"><label class="field span-2">API 基础地址<input id="shot-url" placeholder="http://localhost:11434/v1" value="${e(endpoint)}"></label><label class="field">模型名<input id="shot-model" placeholder="qwen2.5:7b" value="${e(model)}"></label><label class="field">默认目标语言<input id="shot-default-lang" list="shot-default-lang-options" placeholder="简体中文" value="${e(language)}"><datalist id="shot-default-lang-options">${languageOptions}</datalist></label><label class="field span-2">API 密钥（可选）<input type="password" autocomplete="off" placeholder="原型使用演示样例，桌面版存本机凭据" disabled></label></div><div class="shot-api-test-row">${button("test-api", "测试连接", "测试连接", "shot-btn secondary")}<span class="shot-api-status" data-tone="${apiStatus.tone}">${e(apiStatus.text)}</span></div></section>`,
+    );
+  }
+  function shortcutSettings() {
+    const renderRows = (ids, isGlobal) => ids
+      .filter((id) => id in keys)
+      .map((id) => {
+        const key = keys[id];
+        const rec = recording === id;
+        return `<div class="shot-setting-row"><span class="shot-setting-title">${labels[id]}<em class="shot-scope" data-global="${isGlobal}">${isGlobal ? "全局" : "工具内"}</em></span><div class="shot-row-controls">${button("record-" + id, labels[id] + "快捷键", rec ? "请按快捷键…" : e(key || "未设置"), "shot-btn shot-keycap" + (rec ? " is-recording" : ""))}${button("clear-" + id, "停用" + labels[id], "停用", "shot-btn secondary")}</div></div>`;
+      })
+      .join("");
+    const disabledBanner = enabled
+      ? ""
+      : `<div class="shot-ocr-banner" role="status"><i aria-hidden="true"></i><span>截图工具当前已关闭，全局快捷键暂不生效。可在「截图与录屏」中开启。</span></div>`;
+    return settingsFrame(
+      "快捷键",
+      "shortcutSettings",
+      `${disabledBanner}
+       <section class="option-group shot-shortcuts-group" data-enabled="${enabled}"><div class="shot-group-head"><div><h3>全局快捷键</h3><small class="shot-status">点击按键帽后按下新组合键，按 Esc 取消录入</small></div>${button("restore", "恢复默认快捷键", "恢复默认快捷键", "shot-btn secondary")}</div>${renderRows(["start", "clipboard", "restorePin", "pauseRecord"], true)}</section>
+       <section class="option-group"><div class="shot-group-head"><div><h3>工具内快捷键</h3><small class="shot-status">在截图选区、贴图或长截图窗口内生效</small></div></div>${renderRows(["pin", "record", "scroll", "ocr", "translate", "document", "table", "formula"], false)}</section>`,
     );
   }
   function element(tag, cls, parent) {
@@ -2110,7 +2132,9 @@ const CapturePreview = (function createPreview() {
         button("demo-color-pin", "试用颜色贴图") +
         button("restorePin", "恢复关闭的贴图") +
         button("manual", "粘贴文字翻译") +
-        button("settings", "截图与翻译设置");
+        button("capture-settings", "截图与录屏设置") +
+        button("translation-settings", "翻译设置") +
+        button("shortcut-settings", "快捷键设置");
       const p = from.getBoundingClientRect(),
         d = desk().getBoundingClientRect();
       menu.style.right = Math.max(4, d.right - p.right) + "px";
@@ -2120,12 +2144,19 @@ const CapturePreview = (function createPreview() {
     }
     menu?.remove();
     menu = null;
-    if (id === "settings") { go("captureSettings"); return; }
+    if (id === "settings" || id === "capture-settings") { go("captureSettings"); return; }
+    if (id === "translation-settings") { go("translationSettings"); return; }
+    if (id === "shortcut-settings") { go("shortcutSettings"); return; }
     if (id === "preset-ollama" || id === "preset-openai") {
-      if (id === "preset-ollama") { endpoint = "http://localhost:11434/v1"; model = "qwen2.5:7b"; }
-      else { endpoint = "https://api.openai.com/v1"; model = "gpt-4o-mini"; }
+      if (id === "preset-ollama") {
+        endpoint = "http://localhost:11434/v1";
+        if (!model || model === "qwen2.5:7b" || model === "gpt-4o-mini") model = "qwen2.5:7b";
+      } else {
+        endpoint = "https://api.openai.com/v1";
+        if (!model || model === "qwen2.5:7b" || model === "gpt-4o-mini") model = "gpt-4o-mini";
+      }
       apiStatus = { tone: "muted", text: "已填入示例参数，可点击「测试连接」验证" };
-      go("captureSettings");
+      go("translationSettings");
       return;
     }
     if (id === "test-api") {
@@ -2133,7 +2164,7 @@ const CapturePreview = (function createPreview() {
       apiStatus = ok
         ? { tone: "positive", text: "离线原型已校验地址与模型格式，桌面版支持真实连调" }
         : { tone: "danger", text: "请先填写 API 基础地址与模型名" };
-      go("captureSettings");
+      go("translationSettings");
       return announce(ok ? "离线原型已校验接口地址格式，桌面版支持实际连调" : "请先填写 API 基础地址与模型名");
     }
     if (id === "test-hw") {
@@ -2145,7 +2176,7 @@ const CapturePreview = (function createPreview() {
       if (id === "restore") keys = { ...defaults };
       else if (id.startsWith("clear-")) keys[id.slice(6)] = "";
       recording = id.startsWith("record-") ? id.slice(7) : null;
-      go("captureSettings");
+      go("shortcutSettings");
       return;
     }
     if (id === "close-panel") {
@@ -2341,7 +2372,7 @@ const CapturePreview = (function createPreview() {
         keys[recording] = chord;
       }
       recording = null;
-      go("captureSettings");
+      go("shortcutSettings");
       return;
     }
     if (enabled && !editor) {
@@ -2574,5 +2605,13 @@ const CapturePreview = (function createPreview() {
       if (el.id === "rec-pref-overwrite") recPrefs.overwriteQuick = el.value === "1";
     });
   }
-  return { settings, connect, reset, busy: () => !!(editor || menu || panel || recordingClip || scrollClip) };
+  return {
+    settings: captureSettings,
+    captureSettings,
+    translationSettings,
+    shortcutSettings,
+    connect,
+    reset,
+    busy: () => !!(editor || menu || panel || recordingClip || scrollClip),
+  };
 })();

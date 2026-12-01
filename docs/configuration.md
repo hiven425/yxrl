@@ -13,9 +13,9 @@
 
 [.NET 自包含发布](https://learn.microsoft.com/en-us/dotnet/core/deploying/single-file/overview) · [锁定的历法包](https://www.nuget.org/packages/lunar-csharp/1.6.9)
 
-## 截图与翻译设置
+## 截图、翻译与快捷键设置
 
-`capture.enabled` 默认开启。`capture.shortcuts` 包含 `start`、`clipboard`、`pin`、`ocr`、`translate`、`record`、`longShot` 和 `restorePin`，默认依次为 `Ctrl+1`、`Ctrl+2`、`Ctrl+T`、`Shift+C`、`Ctrl+Q`、`G`、`L` 和 `Ctrl+3`。空字符串表示停用该绑定。其中 `start`、`clipboard` 和 `restorePin` 三项向 Windows 注册全局热键，其余在截图或贴图窗口内生效。旧配置中省略的字段使用默认值。录屏和长截图可使用单键或组合键。
+设置窗口拆分为「截图与录屏」「翻译」和「快捷键」三个独立页面。`capture.enabled` 默认开启。`capture.shortcuts` 包含 `start`、`clipboard`、`pin`、`ocr`、`translate`、`record`、`longShot`、`restorePin` 和全局 `pauseRecord`，默认依次为 `Ctrl+1`、`Ctrl+2`、`Ctrl+T`、`Shift+C`、`Ctrl+Q`、`G`、`L`、`Ctrl+3` 和空字符串。空字符串表示停用该绑定。其中 `start`、`clipboard`、`restorePin` 和 `pauseRecord` 四项向 Windows 注册全局热键，其余在截图或贴图窗口内生效。旧配置中省略的字段使用默认值。录屏和长截图可使用单键或组合键。
 
 录屏每次从普通模式、24 帧/秒、无延时、显示光标开始。系统声音、麦克风、摄像头和键鼠动画默认关闭。录制和回放选项按次生效，保存位置由用户选择。恢复素材位于 `%LOCALAPPDATA%\Yxrl\RecordingRecovery`。成功快速保存、主动关闭已保存的回放或确认放弃时清理该次素材。
 
@@ -23,7 +23,7 @@
 
 文档、表格和公式模型在用户点击下载后保存到 `%LOCALAPPDATA%\Yxrl\recognition`，分别使用 RapidLayout CDLA、SLANet_plus 和 Pix2Text-MFR 1.5。文件按发布版本、大小和 SHA-256 校验。普通文字 OCR 随包提供。模型下载发起后只读取公开模型文件，截图和识别结果均在本机处理。
 
-`translation.baseUrl` 支持含版本前缀的 HTTP(S) 基础地址，例如 `http://localhost:11434/v1`，也支持以 `/chat/completions` 结尾的完整接口地址。`translation.model` 为服务端模型名，两项默认留空。`translation.targetLanguage` 默认「简体中文」。设置页的「测试连接」用表单当前参数翻译示例文本，点击「应用设置」后，翻译面板使用保存的参数。可选 API 密钥按实际接口地址保存在 Windows 当前用户凭据管理器。翻译面板只在用户点击「翻译」时发送校对后的选段或全文。截图、识别文本和译文仅在会话内使用，用户可以主动复制或另存 PNG。
+`translation.baseUrl` 支持含版本前缀的 HTTP(S) 基础地址，例如 `http://localhost:11434/v1`，也支持以 `/chat/completions` 结尾的完整接口地址。`translation.model` 为服务端模型名，两项默认留空。`translation.targetLanguage` 默认「简体中文」。「翻译」设置页的「测试连接」用表单当前参数翻译示例文本，点击「应用设置」后，翻译面板使用保存的参数。可选 API 密钥按实际接口地址保存在 Windows 当前用户凭据管理器。翻译面板只在用户点击「翻译」时发送校对后的选段或全文。截图、识别文本和译文仅在会话内使用，用户可以主动复制或另存 PNG。
 
 ## 桌面设置字段
 

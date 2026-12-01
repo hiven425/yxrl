@@ -80,14 +80,16 @@
             BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" Padding="7,15,7,8">
       <ListBox x:Name="Nav" VerticalAlignment="Top" SelectionChanged="SectionChanged" AutomationProperties.Name="设置分类"
                ItemContainerStyle="{StaticResource NavItem}" BorderThickness="0" Background="Transparent"
-               ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto">
         <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="{Binding NavigationColumns, RelativeSource={RelativeSource AncestorType={x:Type local:SettingsPanel}}}"/></ItemsPanelTemplate></ListBox.ItemsPanel>
         <ListBoxItem AutomationProperties.Name="任务栏时钟"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE917;"/><TextBlock Text="任务栏时钟"/></StackPanel></ListBoxItem>
         <ListBoxItem AutomationProperties.Name="日历设置"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE787;"/><TextBlock Text="日历设置"/></StackPanel></ListBoxItem>
         <ListBoxItem AutomationProperties.Name="城市与天气"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE753;"/><TextBlock Text="城市与天气"/></StackPanel></ListBoxItem>
-        <ListBoxItem AutomationProperties.Name="截图与翻译"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE722;"/><TextBlock Text="截图与翻译"/></StackPanel></ListBoxItem>
-        <ListBoxItem AutomationProperties.Name="关于"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE946;"/><TextBlock Text="关于"/></StackPanel></ListBoxItem>
+        <ListBoxItem AutomationProperties.Name="截图与录屏"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE722;"/><TextBlock Text="截图与录屏"/></StackPanel></ListBoxItem>
+        <ListBoxItem AutomationProperties.Name="翻译"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE8C1;"/><TextBlock Text="翻译"/></StackPanel></ListBoxItem>
+        <ListBoxItem AutomationProperties.Name="快捷键"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE765;"/><TextBlock Text="快捷键"/></StackPanel></ListBoxItem>
         <ListBoxItem AutomationProperties.Name="健康休息"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE95D;"/><TextBlock Text="健康休息"/></StackPanel></ListBoxItem>
+        <ListBoxItem AutomationProperties.Name="关于"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE946;"/><TextBlock Text="关于"/></StackPanel></ListBoxItem>
       </ListBox>
     </Border>
 
@@ -233,6 +235,8 @@
           </StackPanel>
 
           <local:CaptureSettingsPage x:Name="CapturePage" Visibility="Collapsed"/>
+          <local:TranslationSettingsPage x:Name="TranslationPage" Visibility="Collapsed"/>
+          <local:ShortcutSettingsPage x:Name="ShortcutPage" Visibility="Collapsed"/>
           <StackPanel x:Name="BreakPage" Visibility="Collapsed">
             <Border Style="{StaticResource GroupCard}" Padding="14,11">
               <DockPanel>

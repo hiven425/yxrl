@@ -71,7 +71,7 @@ internal partial class CalendarWindow : Window
     private void UpdateCaptureMenuItems()
     {
         if (CaptureEntry.ContextMenu is not { } menu) return;
-        foreach (MenuItem item in menu.Items)
+        foreach (var item in menu.Items.OfType<MenuItem>())
             item.IsEnabled = item.Tag is null || (captureTools.Options.Enabled && (!Equals(item.Tag, "RestorePin") || captureTools.HasClosedPins));
     }
 
@@ -89,7 +89,7 @@ internal partial class CalendarWindow : Window
     {
         CaptureEntry.ContextMenu.IsOpen = false;
         if (((MenuItem)sender).Tag is not string name) {
-            openSettings(CaptureSettingsPage.Section);
+            openSettings(SettingsSection.Capture);
             return;
         }
         var action = Enum.Parse<Capture.ShotAction>(name);
@@ -102,7 +102,25 @@ internal partial class CalendarWindow : Window
             }, System.Windows.Threading.DispatcherPriority.Background);
             return;
         }
-        Dispatcher.InvokeAsync(() => captureTools.Invoke(action), System.Windows.Threading.DispatcherPriority.ContextIdle);
+        Dispatcher.InvokeAsync(() => captureTools.Invoke(action), System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    private void OpenCaptureSettings(object sender, RoutedEventArgs e)
+    {
+        CaptureEntry.ContextMenu.IsOpen = false;
+        openSettings(SettingsSection.Capture);
+    }
+
+    private void OpenTranslationSettings(object sender, RoutedEventArgs e)
+    {
+        CaptureEntry.ContextMenu.IsOpen = false;
+        openSettings(SettingsSection.Translation);
+    }
+
+    private void OpenShortcutSettings(object sender, RoutedEventArgs e)
+    {
+        CaptureEntry.ContextMenu.IsOpen = false;
+        openSettings(SettingsSection.Shortcuts);
     }
 
     private void RecoverRecording(object sender, RoutedEventArgs e)
@@ -291,8 +309,8 @@ internal partial class CalendarWindow : Window
     public void Dismiss() { presented = false; leaveTimeout.Reset(); CloseReminderMenu(); if (CaptureEntry.ContextMenu is not null) CaptureEntry.ContextMenu.IsOpen = false; HideDetails(); Hide(); }
     public void Finish() { presented = false; leaveTimeout.Reset(); CloseReminderMenu(); if (CaptureEntry.ContextMenu is not null) CaptureEntry.ContextMenu.IsOpen = false; HideDetails(); Close(); }
 
-    private void SettingsClick(object sender, RoutedEventArgs e) => openSettings(0);
-    private void WeatherClick(object sender, RoutedEventArgs e) => openSettings(2);
+    private void SettingsClick(object sender, RoutedEventArgs e) => openSettings(SettingsSection.Clock);
+    private void WeatherClick(object sender, RoutedEventArgs e) => openSettings(SettingsSection.Weather);
     private void DetailToggleClick(object sender, RoutedEventArgs e) => ToggleDetails(vm.Selected);
 
     public void Tick(DateTime now)

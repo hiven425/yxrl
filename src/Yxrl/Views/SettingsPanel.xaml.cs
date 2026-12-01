@@ -13,7 +13,7 @@ internal partial class SettingsPanel : UserControl
 {
     private readonly SettingsStore store;
     private readonly Capture.CaptureTools capture;
-    public void StopRecording()=>CapturePage.StopRecording();
+    public void StopRecording() => ShortcutPage.StopRecording();
     private readonly CalendarService calendar;
     private readonly WeatherService weather;
     private readonly HolidaySync? holidays;
@@ -41,6 +41,7 @@ internal partial class SettingsPanel : UserControl
         this.holidays = holidays;
         (this.store, this.calendar, this.weather, this.saved, this.back, this.quit) = (store, calendar, weather, saved, back, quit);
         InitializeComponent();
+        CapturePage.EnabledChanged += ShortcutPage.SetCaptureEnabled;
         Preset.ItemsSource = gallery.Tiles;
         Target.ItemsSource = calendar.Rules;
         WeekStart.ItemsSource = "日一二三四五六".Select(x => "星期" + x).ToArray();
@@ -97,7 +98,9 @@ internal partial class SettingsPanel : UserControl
         loading = true;
         saveError = null;
         var s = store.Current;
-        CapturePage.Load(s,capture);
+        CapturePage.Load(s);
+        TranslationPage.Load(s, capture);
+        ShortcutPage.Load(s, capture);
         var c = s.Calendar;
         EnabledClock.IsChecked = s.Clock.Enabled;
         Preset.SelectedItem = gallery.Tiles.FirstOrDefault(x => x.Id == s.Clock.Preset);
@@ -150,8 +153,15 @@ internal partial class SettingsPanel : UserControl
         }
         var cal = new CalendarOptions(LunarBox.IsChecked == true, MarkBox.IsChecked == true, OutsideBox.IsChecked == true,
             Hour12.IsChecked == true, WeekBox.IsChecked == true, Math.Max(0, WeekStart.SelectedIndex), from, to);
+        var cap = new Capture.CaptureOptions
+        {
+            Enabled = CapturePage.CaptureEnabled,
+            Shortcuts = ShortcutPage.Shortcuts,
+            Recording = CapturePage.RecordingOptions,
+            LongShot = CapturePage.LongShotOptions
+        };
         return new(clock, cal, city, DirectWeather.IsChecked == true)
-        { Capture = CapturePage.Options, Translation = CapturePage.Translation, Breaks = BreakDraft(validateRange) };
+        { Capture = cap, Translation = TranslationPage.Translation, Breaks = BreakDraft(validateRange) };
     }
 
     private BreakOptions BreakDraft(bool validate)
@@ -191,12 +201,14 @@ internal partial class SettingsPanel : UserControl
         if (Nav.SelectedItem is not ListBoxItem selected) return;
         saveError = null;
         PageTitle.Text = AutomationProperties.GetName(selected);
-        ClockPage.Visibility = Nav.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
-        CalendarPage.Visibility = Nav.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-        WeatherPage.Visibility = Nav.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
-        CapturePage.Visibility = Nav.SelectedIndex == CaptureSettingsPage.Section ? Visibility.Visible : Visibility.Collapsed;
-        AboutPage.Visibility = Nav.SelectedIndex == 4 ? Visibility.Visible : Visibility.Collapsed;
-        BreakPage.Visibility = Nav.SelectedIndex == 5 ? Visibility.Visible : Visibility.Collapsed;
+        ClockPage.Visibility = Nav.SelectedIndex == SettingsSection.Clock ? Visibility.Visible : Visibility.Collapsed;
+        CalendarPage.Visibility = Nav.SelectedIndex == SettingsSection.Calendar ? Visibility.Visible : Visibility.Collapsed;
+        WeatherPage.Visibility = Nav.SelectedIndex == SettingsSection.Weather ? Visibility.Visible : Visibility.Collapsed;
+        CapturePage.Visibility = Nav.SelectedIndex == SettingsSection.Capture ? Visibility.Visible : Visibility.Collapsed;
+        TranslationPage.Visibility = Nav.SelectedIndex == SettingsSection.Translation ? Visibility.Visible : Visibility.Collapsed;
+        ShortcutPage.Visibility = Nav.SelectedIndex == SettingsSection.Shortcuts ? Visibility.Visible : Visibility.Collapsed;
+        BreakPage.Visibility = Nav.SelectedIndex == SettingsSection.Breaks ? Visibility.Visible : Visibility.Collapsed;
+        AboutPage.Visibility = Nav.SelectedIndex == SettingsSection.About ? Visibility.Visible : Visibility.Collapsed;
         LivePreview.Visibility = ClockPage.Visibility;
         BodyScroll.ScrollToTop();
     }
@@ -329,8 +341,8 @@ internal partial class SettingsPanel : UserControl
     private void SaveClick(object sender, RoutedEventArgs e)
     {
         saveError = null;
-        try { capture.Save(Draft(true),CapturePage.EditedSecret); CancelSearch(); saved(); }
-        catch (Capture.ShotBindingException ex) { SelectSection(CaptureSettingsPage.Section); CapturePage.ShowConflict(ex.Action,ex.Message); }
+        try { capture.Save(Draft(true), TranslationPage.EditedSecret); CancelSearch(); saved(); }
+        catch (Capture.ShotBindingException ex) { SelectSection(SettingsSection.Shortcuts); ShortcutPage.ShowConflict(ex.Action, ex.Message); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or System.ComponentModel.Win32Exception) {
             saveError = ex.Message;
             Tick(DateTime.Now);
@@ -370,7 +382,7 @@ internal partial class SettingsPanel : UserControl
             };
         } finally { if (search == source) search = null; }
     }
-    public void CancelSearch() { search?.Cancel(); search = null; }
+    public void CancelSearch() { search?.Cancel(); search = null; TranslationPage.CancelTest(); }
     private void CitySelected(object sender, SelectionChangedEventArgs e) { if (Cities.SelectedItem is City choice) { city = choice; CityLabel.Text = choice.Label; Tick(DateTime.Now); } }
     private void ClearCity(object sender, RoutedEventArgs e) { CancelSearch(); city = null; Cities.ItemsSource = null; Cities.Visibility = Visibility.Collapsed; SearchStatus.Text = ""; CityLabel.Text = "尚未选择城市"; Tick(DateTime.Now); }
     private void GoBack(object sender, RoutedEventArgs e) { CancelSearch(); back(); }

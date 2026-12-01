@@ -44,7 +44,7 @@
 
 剪贴板同时提供 PNG 和 Windows 位图时，Ctrl+2 优先读取原始 PNG，贴图与导出均保留它的颜色和透明度。只有位图时也可钉住图片。
 
-贴图可同时打开多张，拖动移动，滚轮缩放，空格切换标注，Esc 关闭当前图。月历底栏的「截图工具」也提供鼠标入口。到「设置 → 截图与翻译」可修改或逐项停用快捷键，关闭总开关会释放全局快捷键。点「应用设置」生效。
+贴图可同时打开多张，拖动移动，滚轮缩放，空格切换标注，Esc 关闭当前图。月历底栏的「截图工具」也提供鼠标入口。到「设置 → 快捷键」（或月历「截图工具 → 快捷键设置」）可修改或逐项停用快捷键；到「设置 → 截图与录屏」关闭总开关会释放全局快捷键，并可配置录屏与长截图默认参数。点「应用设置」生效。
 
 点「序号」后在画面依次单击，得到 1、2、3。选择已有编号可改数值或拖动，双击可写说明。点击「文字」后在画面放置文字，Enter 换行，Ctrl+Enter 提交，双击已有文字继续编辑。
 
@@ -54,7 +54,7 @@
 
 文字提取使用随 EXE 提供的中英文 PP-OCRv5 mobile 小模型。首次使用会在当前用户的 Yxrl 数据目录解包模型，可离线识别。识别面板保留原图和可编辑的原文，马赛克区域在识别前会遮盖。
 
-要翻译，先在同一设置页填写 OpenAI 兼容服务的 API 基础地址和模型名。可选密钥存入当前用户的 Windows 凭据管理器。在原文中选择一段文字或保留全文，选择目标语言，点击「翻译」后发送这段文字。也可从月历的「截图工具 → 粘贴文字翻译」直接输入或粘贴原文。
+要翻译，先在「设置 → 翻译」（或文字窗口的「翻译设置」按钮、月历「截图工具 → 翻译设置」）填写 OpenAI 兼容服务的 API 基础地址和模型名。可选密钥存入当前用户的 Windows 凭据管理器。在原文中选择一段文字或保留全文，选择目标语言，点击「翻译」后发送这段文字。也可从月历的「截图工具 → 粘贴文字翻译」直接输入或粘贴原文。
 
 ## 右键日期创建提醒
 
@@ -86,6 +86,8 @@ YXRL 在运行期间会按设定时间弹框，月历可以收起。同一时间
 ## 本机验收
 
 当前试用包统一由 `scripts/publish.ps1` 输出到 `dist/win-x64/Yxrl.exe`。以下路径和大小记录的是各次验收当时的构建产物。
+
+本轮基于 `2efddf9` 将原「截图与翻译」设置拆分为**「截图与录屏」「翻译」「快捷键」**三个独立功能模块，并以 `scripts/publish.ps1` 输出 `dist/win-x64/Yxrl.exe`（精确 `100,041,783` 字节，已正常停止旧实例 PID `27664`、发布后重新启动新实例 PID `59996`）：桌面端抽离 `SettingsSection` 与公共样式辅助 `SettingsCards`，拆分出 `CaptureSettingsPage`（截图总开关、PP-OCRv5 离线说明、录屏参数与测试硬件加速、长截图设置）、`TranslationSettingsPage`（Ollama/OpenAI 预设、API 地址/模型/目标语言/凭据及可取消「测试连接」）与 `ShortcutSettingsPage`（停用总开关联动提示横幅、「全局快捷键」含 `PauseRecord` 与「工具内快捷键」分组、恢复默认及焦点失焦退出录入）；更新 `CalendarWindow`「截图工具」菜单直接定位「截图与录屏设置」「翻译设置」「快捷键设置」并将 `CaptureCommand` 由 `ContextIdle` 调整为 `Background` 派发以避免高负载延后、`App.xaml.cs` 中文字窗口「翻译设置」直达 `SettingsSection.Translation` 且启动热键冲突直达 `SettingsSection.Shortcuts`、`CaptureTools` 与 `TranslationService` 提示文案同步指向新模块；离线原型 `docs/prototype/` 同步拆分三页与侧栏入口，并重导干净无遮挡的 `docs/prototype/screens/15-capture-settings.png`（`926×780`）。验证方面，最后一次代码定稿后：① Release `Yxrl.Checks --ocr --capture-windows --recording`（真机已解锁桌面）全数通过 exit 0（含真实 UIA 选区 `509×134 px`、真实桌面实录 `544×170` `1.62 秒` 且暂停不入画、真实长截图拼接 `545×226`、真实 GDI 选区与 OCR `545×170 px`、`DPI 144`，以及三分页直达、跨页草稿保存读回、热键冲突与健康休息回归）；② Release `Yxrl.Checks --ocr --capture-ui --recording` 全数通过 exit 0；③ Light/Dark 离屏 `RenderTargetBitmap` 逐张审阅 `CaptureSettingsPage`、`TranslationSettingsPage` 与 `ShortcutSettingsPage` 共 6 张渲染图（8 项导航图标、`WarningFill` 横幅及对比度均清晰无截断）；④ 离线原型通过 `node --check`（`icons.js`/`views.js`/`app.js`/`capture.js`）、`node --test`（5/5 通过）与无头 Edge（`1130×780`，0 报错，验证 `2026-11-26` 感恩节、`2026-10-10` 补班、三页菜单直达、总开关停用联动横幅、`Ctrl+Enter` 翻译与置顶识别面板防误关）；并已同步 [截图、标注与录屏](capture-recording.md)、[模块配置](configuration.md)、[UI 规范](ui-spec.md)、[交互规范](interaction-spec.md) 与 [界面与交互](ui-interactions.md)。
 
 本轮基于 `301b4c4` 完成「截图/贴图/识别/录屏/长截图」与「月历/日详情/提醒/设置」全链路交互深度优化，并以 `scripts/publish.ps1` 输出 `dist/win-x64/Yxrl.exe`（精确 `100,011,575` 字节，已正常停止旧实例 PID `1464`、发布后重新启动新实例 PID `27664`）：在截图与识别侧，`CaptureTools` 补全选区/录屏/长截图互斥与全局热键失败即刻提醒，`ShotWindow`/`ShotSurface` 优化画布文字内联编辑点击提交与样式同步、`Alt+Tab` 失焦复位放大镜、贴图浏览态 `Alt` 取色与 `C` 复制、`Shift+双击` 退缩略图、负 Y 屏悬浮穿透条适配与防闪烁、锁定手势一致性、自定义单键 `R` 优先级、`Esc` 先退贴图编辑及关闭恢复原尺寸，`TextToolWindow` 补 `Ctrl+Enter` 翻译、可取消翻译、空白点击清选区及窄窗防裁切，`RecognitionWindow` 新增「置顶」保护与 Mica 主题联动，`ValuePinWindow` 升级 Mica 圆角、整窗/色块点击分离与右键菜单；在录屏与长截图侧，补全快存预校验、倒计时取消退回就绪、`G` 键暂停、直存可取消、`CropOverlay`/`TrimRangeBar` `OnLostMouseCapture` 收尾与动态单帧间距、`ScrollWindow` 重截/切向确认及自动滚动防并发；在月历/详情/提醒/设置侧，`CalendarWindow` 支持截图/录屏前先隐藏冲刷 DWM、日期区滚轮翻月、右键实时刷新菜单与同进程弹窗悬停保护，`DayDetailWindow` 新增「当日提醒」展示/新建/点击编辑与方向键联动，`CaptureSettingsPage` 失焦退出录入与清除密钥联动禁用，`SettingsWindow`/`ReminderPopup`/`ReminderEditorWindow`/`ClockFormatGuide` 补齐入口返回控制、拖拽记忆、跨午夜顺延与主题同步。验证方面，最后一次代码修改后：① 离线原型通过 `node --check docs/prototype/capture.js`、`node --test`（5/5）与无头 Edge（`158.0.4370.45`）回归（验证 `2026-11-26` 感恩节、`2026-10-10` 补班、`Ctrl+Enter` 翻译与识别面板「置顶」保护，0 报错）；② `Yxrl.Checks --ocr --capture-ui --recording` 退出码 0（包含既有全套用例与新增 `VerifyOptimizedFlows`）；③ Light/Dark 离屏 `RenderTargetBitmap` 逐张审阅 `RecognitionWindow`、`ValuePinWindow`（颜色与文本）、`DayDetailWindow` 8 张渲染结果清晰无误；④ 运行 `--ocr --capture-windows --recording` 时所有非实屏项均输出通过，因本机当前 Windows 会话处于锁屏状态，在 `DesktopFrame.Freeze()` 报「Windows 桌面已锁定」，真实桌面 GDI 捕获与实录待解锁复验；并已同步 [截图、标注与录屏](capture-recording.md) 与 [UI 与交互](ui-interactions.md)。
 

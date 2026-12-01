@@ -63,7 +63,7 @@ public partial class App : Application
         weather=new(directory); weather.Load();
         var reminders = new ReminderStore(directory);
         reminders.Load();
-        capture=new(store,()=>OpenSettings(CaptureSettingsPage.Section));
+        capture=new(store,()=>OpenSettings(SettingsSection.Translation));
         panel=new(store,calendar,weather,reminders,section=>OpenSettings(section),capture);
         holidays.ScheduleChanged += () => {
             calendar.InvalidateHolidayMarks();
@@ -221,7 +221,7 @@ public partial class App : Application
                 awaitingVisible=false;
                 requested |= otherClock && detected.Length==0;
             }
-            if(requested || keyConflict) OpenSettings(keyConflict ? CaptureSettingsPage.Section : pendingSettingsSection);
+            if(requested || keyConflict) OpenSettings(keyConflict ? SettingsSection.Shortcuts : pendingSettingsSection);
         } finally { scanning=false; }
     }
     private void UpdateStatus()

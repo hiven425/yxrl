@@ -18,7 +18,7 @@
     query = "",
     festivalId = null,
     toastTimer;
-  const settingsIds = new Set(["general", "calendarSettings", "styles", "festivals", "captureSettings", "breaks"]);
+  const settingsIds = new Set(["general", "calendarSettings", "styles", "festivals", "captureSettings", "translationSettings", "shortcutSettings", "breaks"]);
   const pinVault = DesktopPreview.sessionPin();
   let locked = false,
     pinMode = "",
@@ -121,7 +121,9 @@
       festivals: () => V.festivals(state, festivalKind, query),
       calendarSettings: () => SettingsPages.calendar(state),
       general: () => SettingsPages.general(state),
-      captureSettings: () => CapturePreview.settings(),
+      captureSettings: () => CapturePreview.captureSettings(),
+      translationSettings: () => CapturePreview.translationSettings(),
+      shortcutSettings: () => CapturePreview.shortcutSettings(),
       breaks: () => SettingsPages.breaks(state),
     };
     host.innerHTML = screens[page]();

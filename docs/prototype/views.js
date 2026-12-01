@@ -15,7 +15,9 @@ const CalendarViews = (function () {
     ["festivals", "flag", "节日管理"],
     ["calendarSettings", "calendar", "日历设置"],
     ["general", "settings", "软件设置"],
-    ["captureSettings", "capture", "截图与翻译"],
+    ["captureSettings", "capture", "截图与录屏"],
+    ["translationSettings", "translate", "翻译"],
+    ["shortcutSettings", "keyboard", "快捷键"],
     ["breaks", "clock", "健康休息"],
   ];
   const kindNames = { solar: "公历", lunar: "农历", dynamic: "动态" };
@@ -185,7 +187,9 @@ const CalendarViews = (function () {
       ["calendarSettings", "calendar", "日历设置"],
       ["styles", "sliders", "任务栏时钟"],
       ["festivals", "flag", "节日管理"],
-      ["captureSettings", "capture", "截图与翻译"],
+      ["captureSettings", "capture", "截图与录屏"],
+      ["translationSettings", "translate", "翻译"],
+      ["shortcutSettings", "keyboard", "快捷键"],
       ["breaks", "clock", "健康休息"],
     ]
       .map(

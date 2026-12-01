@@ -118,7 +118,7 @@ internal sealed class TranslationService : IDisposable
     };
     public async Task<string> Translate(TranslationOptions options, string original, string target, string? key, CancellationToken token)
     {
-        var endpoint = options.Endpoint() ?? throw new FormatException("请先在「截图与翻译」设置 API 基础地址和模型名。");
+        var endpoint = options.Endpoint() ?? throw new FormatException("请先在「翻译」设置中填写 API 基础地址和模型名。");
         if (string.IsNullOrWhiteSpace(original) || string.IsNullOrWhiteSpace(target))
             throw new FormatException("请填写原文和目标语言。");
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);

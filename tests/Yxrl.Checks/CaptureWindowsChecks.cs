@@ -370,7 +370,8 @@ internal static class CaptureWindowsChecks
             "停止录制后回放窗口未出现，状态 " + string.Join(" / ", All<TextBlock>(controls).Select(block => block.Text)));
         var playback = Application.Current.Windows.OfType<RecordingPreview>().Single();
         var video = Child<MediaElement>(playback)!;
-        while (DateTime.UtcNow < deadline && !video.NaturalDuration.HasTimeSpan)
+        var playButton = All<Button>(playback).Single(b => Equals(b.Content, "播放"));
+        while (DateTime.UtcNow < deadline && (!video.NaturalDuration.HasTimeSpan || !playButton.IsEnabled))
             Pump(150);
         Check(video.NaturalDuration.HasTimeSpan && video.Source is not null, "本机回放未打开刚录制的 MP4");
         Check(video.NaturalVideoWidth > 0 && video.NaturalVideoHeight > 0, "回放未读取真实录制区域的尺寸");
@@ -767,7 +768,7 @@ internal static class CaptureWindowsChecks
         SettingsWindow CreateSettings() => new(store, calendar, weather, tools, () => { }, () => returns++, () => { });
         var settings = CreateSettings();
         var month = new CalendarWindow(store, calendar, weather, new ReminderStore(store.DirectoryPath),
-            section => settings.Present(null, section), tools);
+            section => { if (settings.IsVisible) settings.SelectSection(section); else settings.Present(null, section); }, tools);
         try
         {
             month.Show();
@@ -783,21 +784,43 @@ internal static class CaptureWindowsChecks
             }
             var previous = Application.Current.Windows.OfType<TextToolWindow>().ToHashSet();
             Choose("粘贴文字翻译");
+            var waitManual = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < waitManual &&
+                !Application.Current.Windows.OfType<TextToolWindow>().Any(w => !previous.Contains(w) && w.Title == "YXRL 粘贴文字翻译"))
+                Pump(50);
             var manual = Application.Current.Windows.OfType<TextToolWindow>().Single(w => !previous.Contains(w) && w.Title == "YXRL 粘贴文字翻译");
             manual.Close();
-            Choose("截图与翻译设置");
+            Choose("截图与录屏设置");
             var page = Child<CaptureSettingsPage>(settings)!;
-            Check(page.IsVisible, "设置未定位到截图页");
-            Check(All<TextBlock>(page).Any(t => t.Text == "录屏与长截图") &&
-                All<Button>(page).Any(b => Equals(b.Content, "测试硬件加速")) &&
-                All<Button>(page).Any(b => AutomationProperties.GetName(b) == "暂停/继续录制快捷键"),
-                "截图设置页缺少暂停录制全局热键行或录屏与长截图分组");
+            Check(page.IsVisible, "设置未定位到截图与录屏页");
+            Check(All<TextBlock>(page).Any(t => t.Text == "录屏设置") &&
+                All<TextBlock>(page).Any(t => t.Text == "长截图设置") &&
+                All<Button>(page).Any(b => Equals(b.Content, "测试硬件加速")),
+                "截图与录屏设置页缺少录屏设置、长截图设置或测试硬件加速按钮");
             All<CheckBox>(page).Single(c => Equals(c.Content, "默认开启硬件加速")).IsChecked = true;
             All<CheckBox>(page).Single(c => Equals(c.Content, "长截图回滚自动裁剪")).IsChecked = true;
             All<CheckBox>(page).Single(c => Equals(c.Content, "长截图响应单键快捷键")).IsChecked = false;
-            var stop = All<Button>(page).Single(b => AutomationProperties.GetName(b) == "停用提取文字");
+
+            Choose("翻译设置");
+            var transPage = Child<TranslationSettingsPage>(settings)!;
+            Check(transPage.IsVisible, "设置未定位到翻译页");
+            Check(All<TextBlock>(transPage).Any(t => t.Text == "翻译服务") &&
+                All<Button>(transPage).Any(b => Equals(b.Content, "测试连接")),
+                "翻译设置页缺少翻译服务或测试连接按钮");
+
+            Choose("快捷键设置");
+            var keyPage = Child<ShortcutSettingsPage>(settings)!;
+            Check(keyPage.IsVisible, "设置未定位到快捷键页");
+            Check(All<TextBlock>(keyPage).Any(t => t.Text == "全局快捷键") &&
+                All<TextBlock>(keyPage).Any(t => t.Text == "工具内快捷键") &&
+                All<Button>(keyPage).Any(b => AutomationProperties.GetName(b) == "暂停/继续录制快捷键"),
+                "快捷键设置页缺少全局/工具内分组或暂停录制全局热键行");
+            var stop = All<Button>(keyPage).Single(b => AutomationProperties.GetName(b) == "停用提取文字");
             stop.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
+            Choose("截图与录屏设置");
             All<CheckBox>(page).Single(c => Equals(c.Content, "启用截图工具")).IsChecked = false;
+            Check(All<Border>(keyPage).Any(b => b.Visibility == Visibility.Visible && All<TextBlock>(b).Any(t => t.Text.Contains("截图工具当前已关闭"))), "停用截图工具后快捷键页未联动显示禁用提示");
             ((Button)settings.Page.FindName("ApplyButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Pump();
             Check(!settings.IsVisible && returns == 1, "保存设置应关闭窗口并返回月历一次");
@@ -970,16 +993,42 @@ internal static class CaptureWindowsChecks
         editor.RefreshTheme();
         editor.Close();
 
-        var settingsPage = new CaptureSettingsPage();
-        settingsPage.Load(store.Current, tools);
-        var clearCheck = All<CheckBox>(settingsPage).Single(c => Equals(c.Content, "删除此地址已保存的密钥"));
-        var pwdBox = Child<PasswordBox>(settingsPage)!;
+        var transSettings = new TranslationSettingsPage();
+        transSettings.Load(store.Current, tools);
+        var clearCheck = All<CheckBox>(transSettings).Single(c => Equals(c.Content, "删除此地址已保存的密钥"));
+        var pwdBox = Child<PasswordBox>(transSettings)!;
         clearCheck.IsChecked = true;
         Check(!pwdBox.IsEnabled, "勾选删除密钥后应禁用密钥输入框");
         clearCheck.IsChecked = false;
         Check(pwdBox.IsEnabled, "取消勾选删除密钥后应恢复密钥输入框");
 
-        Console.WriteLine("通过：文档置顶保护、TextToolWindow 窄窗、ValuePinWindow 圆角、DayDetail 提醒列表、提醒与设置刷新主题。");
+        var shortcutSettings = new ShortcutSettingsPage();
+        shortcutSettings.Load(store.Current, tools);
+        shortcutSettings.SetCaptureEnabled(false);
+        Check(All<TextBlock>(shortcutSettings).Any(t => t.Visibility == Visibility.Visible && t.Text.Contains("截图工具当前已关闭")),
+            "停用截图工具时快捷键页未显示提示横幅");
+        shortcutSettings.SetCaptureEnabled(true);
+        shortcutSettings.ShowConflict(ShotAction.Start, "热键占用");
+        Check(All<TextBlock>(shortcutSettings).Any(t => t.Text == "热键占用" && t.Visibility == Visibility.Visible),
+            "快捷键冲突告警未显示");
+
+        int openSettingsCalls = 0;
+        var callbackTools = new CaptureTools(store, () => openSettingsCalls++);
+        try
+        {
+            var trWin = new TextToolWindow(callbackTools, null, true) { Left = -20000, Top = -20000, ShowActivated = false };
+            trWin.Show();
+            Pump(30);
+            All<Button>(trWin).Single(b => Equals(b.Content, "翻译设置")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(openSettingsCalls == 1, "文本窗口「翻译设置」按钮未触发直达翻译设置回调");
+            trWin.Close();
+        }
+        finally
+        {
+            callbackTools.Dispose();
+        }
+
+        Console.WriteLine("通过：文档置顶保护、TextToolWindow 窄窗、ValuePinWindow 圆角、DayDetail 提醒列表、设置拆分页与刷新主题。");
     }
 
     private static void VerifyRecoveryWindow(string directory)
@@ -991,10 +1040,12 @@ internal static class CaptureWindowsChecks
         using (var media = new MediaFoundation())
         using (var writer = new Mp4Writer(session.PartFile(0), width, height, fps))
         {
-            writer.Frame(new byte[width * height * 4], 0, frameTime);
+            var blank = new byte[width * height * 4];
+            for (int f = 0; f < 4; f++)
+                writer.Frame(blank, f * frameTime, frameTime);
             writer.Complete();
         }
-        session.Seal(0, frameTime, []);
+        session.Seal(0, 4 * frameTime, []);
 
         RecordedClip? restored = null;
         var window = new RecordingRecoveryWindow([session], clip => restored = clip) { ShowActivated = false };
