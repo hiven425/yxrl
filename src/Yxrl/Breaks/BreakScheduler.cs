@@ -44,7 +44,8 @@ internal sealed record BreakOptions(
     TimeSpan MiniPostpone = default,
     TimeSpan LongPostpone = default,
     bool PauseOnIdle = true,
-    TimeSpan IdlePauseAfter = default)
+    TimeSpan IdlePauseAfter = default,
+    bool StrictMode = false)
 {
     public static BreakOptions Default => new(
         MiniInterval: TimeSpan.FromMinutes(10),
@@ -64,7 +65,7 @@ internal sealed record BreakOptions(
         // to disable the advance notice by setting MiniLead to TimeSpan.Zero.
         if (MiniInterval != default || MiniDuration != default || LongInterval != default || LongDuration != default)
             return this;
-        return Default with { Enabled = Enabled, LongAfterMiniCount = LongAfterMiniCount, PauseOnIdle = PauseOnIdle };
+        return Default with { Enabled = Enabled, LongAfterMiniCount = LongAfterMiniCount, PauseOnIdle = PauseOnIdle, StrictMode = StrictMode };
     }
 
     public void Validate()
@@ -257,7 +258,9 @@ internal sealed class BreakScheduler
 
     public BreakTickResult Pause()
     {
-        if (phase is BreakPhase.Paused or BreakPhase.Disabled) return Result(BreakTransition.None);
+        if (phase is BreakPhase.Paused or BreakPhase.Disabled ||
+            (options.StrictMode && phase is (BreakPhase.Warning or BreakPhase.Break)))
+            return Result(BreakTransition.None);
         pausedFrom = phase;
         idlePaused = false;
         phase = BreakPhase.Paused;
@@ -284,7 +287,8 @@ internal sealed class BreakScheduler
 
     public BreakTickResult Skip(DateTimeOffset now)
     {
-        if (phase is not (BreakPhase.Warning or BreakPhase.Break)) return Result(BreakTransition.None);
+        if (options.StrictMode || phase is not (BreakPhase.Warning or BreakPhase.Break))
+            return Result(BreakTransition.None);
         lastNow = now;
         CompleteCycle();
         return Result(BreakTransition.Skipped);
@@ -292,7 +296,7 @@ internal sealed class BreakScheduler
 
     public BreakTickResult Postpone(DateTimeOffset now)
     {
-        if (phase is not (BreakPhase.Warning or BreakPhase.Break) || postponeUsed)
+        if (options.StrictMode || phase is not (BreakPhase.Warning or BreakPhase.Break) || postponeUsed)
             return Result(BreakTransition.None);
         var breakKind = kind ?? NextKind();
         postponeUsed = true;

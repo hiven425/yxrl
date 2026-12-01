@@ -274,6 +274,7 @@ const CalendarModel = (() => {
       },
       breaks: {
         enabled: true,
+        strictMode: false,
         miniInterval: 10,
         miniDuration: 20,
         longInterval: 30,

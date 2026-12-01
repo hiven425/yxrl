@@ -51,14 +51,43 @@ internal static class BreakChecks
         scheduler.UpdateOptions(BreakOptions.Default with { Enabled = false });
         scheduler.UpdateOptions(BreakOptions.Default);
         Check(scheduler.Tick(start.AddHours(1)).State.Phase == BreakPhase.Working, "重新开启后应从零开始计时");
-        var options = BreakOptions.Default with { Enabled = false, LongAfterMiniCount = 3 };
+
+        VerifyStrictMode(start);
+        var options = BreakOptions.Default with { Enabled = false, LongAfterMiniCount = 3, StrictMode = true };
         var settings = new SettingsStore(Path.Combine(directory, "break-settings"));
+        Directory.CreateDirectory(settings.DirectoryPath);
+        File.WriteAllText(settings.FilePath, """{"schemaVersion":1,"breaks":{"enabled":true}}""");
         settings.Load();
+        Check(settings.ReadError is null && !settings.Current.Breaks.StrictMode, "旧配置默认应关闭严格模式");
         settings.Save(new Preferences(new(), new(), null) { Breaks = options });
         var reopened = new SettingsStore(Path.GetDirectoryName(settings.FilePath)!);
         reopened.Load();
-        Check(reopened.Current.Breaks == options, "健康休息设置应能写入并读回");
-        Console.WriteLine("通过：健康休息提前提示、开始、完成、延后、跳过和空闲暂停。");
+        Check(reopened.Current.Breaks == options, "健康休息设置和严格模式应能写入并读回");
+        Console.WriteLine("通过：健康休息提前提示、开始、完成、延后、跳过、空闲暂停和严格模式。");
+    }
+
+    private static void VerifyStrictMode(DateTimeOffset start)
+    {
+        var scheduler = new BreakScheduler(new BreakOptions(StrictMode: true));
+        scheduler.Tick(start);
+        var warningAt = start.AddMinutes(10).AddSeconds(-10);
+        Check(scheduler.Tick(warningAt).Transition == BreakTransition.Warning, "严格模式应保留提前提示");
+        VerifyStrictActionsBlocked(scheduler, warningAt);
+        Check(scheduler.Start(warningAt).Transition == BreakTransition.Started, "严格模式应允许提前开始休息");
+        VerifyStrictActionsBlocked(scheduler, warningAt);
+        var beforeEnd = scheduler.Tick(warningAt.AddSeconds(19), TimeSpan.FromMinutes(5));
+        Check(beforeEnd.State.Phase == BreakPhase.Break && beforeEnd.State.Remaining == TimeSpan.FromSeconds(1),
+            "严格休息应在空闲时继续倒计时");
+        Check(scheduler.Tick(warningAt.AddSeconds(20)).Transition == BreakTransition.Completed,
+            "严格休息结束后应自动恢复工作计时");
+    }
+
+    private static void VerifyStrictActionsBlocked(BreakScheduler scheduler, DateTimeOffset now)
+    {
+        var state = scheduler.State;
+        Check(scheduler.Skip(now) == new BreakTickResult(state, BreakTransition.None), "严格模式应阻止跳过");
+        Check(scheduler.Postpone(now) == new BreakTickResult(state, BreakTransition.None), "严格模式应阻止延后");
+        Check(scheduler.Pause() == new BreakTickResult(state, BreakTransition.None), "严格模式应阻止手动暂停休息");
     }
 
     private static void Check(bool value, string message)

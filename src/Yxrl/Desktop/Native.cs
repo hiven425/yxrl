@@ -28,12 +28,14 @@ internal static class Native
     internal enum BackdropKind { None = 0, Mica = 2, Acrylic = 3, Tabbed = 4 }
     internal delegate bool EnumProc(nint hwnd, nint param);
     internal delegate nint MouseProc(int code, nint message, nint data);
+    private delegate bool MonitorProc(nint monitor, nint dc, ref PixelRect bounds, nint data);
     internal static readonly nint Topmost = -1, NoTopmost = -2;
     internal const nint WsExLayered = 0x80000, WsExTransparent = 0x20, WsExToolWindow = 0x80, WsExNoActivate = 0x08000000;
     internal const uint NoSize = 1, NoMove = 2, NoActivate = 0x10, NoZOrder = 4, Show = 0x40, NoOwnerZOrder = 0x200;
     private const int DwmwaExtendedFrameBounds = 9, DwmwaUseImmersiveDarkMode = 20, DwmwaWindowCornerPreference = 33,
         DwmwaBorderColor = 34, DwmwaSystemBackdropType = 38, DwmwcpRound = 2;
     [DllImport("user32")] internal static extern bool EnumWindows(EnumProc callback, nint param);
+    [DllImport("user32")] private static extern bool EnumDisplayMonitors(nint dc, nint clip, MonitorProc callback, nint data);
     [DllImport("user32", CharSet=CharSet.Unicode)] internal static extern nint FindWindow(string name, string? title);
     [DllImport("user32")] internal static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32")] internal static extern bool GetCursorPos(out PixelPoint point);
@@ -117,6 +119,17 @@ internal static class Native
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
         GetMonitorInfo(MonitorFromWindow(hwnd,2),ref info);
         return info;
+    }
+
+    internal static HashSet<PixelRect> DisplayBounds()
+    {
+        var bounds = new HashSet<PixelRect>();
+        EnumDisplayMonitors(0, 0, (nint monitor, nint dc, ref PixelRect rect, nint data) =>
+        {
+            if (rect.HasArea) bounds.Add(rect);
+            return true;
+        }, 0);
+        return bounds;
     }
     internal static bool OnTaskbar(nint hwnd, PixelPoint point) => GetAncestor(WindowFromPoint(point),2) == hwnd;
     internal static nint WindowAbove(nint hwnd) => GetWindow(hwnd,3);

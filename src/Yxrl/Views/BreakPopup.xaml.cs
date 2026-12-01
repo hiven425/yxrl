@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -12,6 +13,7 @@ internal partial class BreakPopup : Window
     private readonly Action postpone;
     private readonly Action skip;
     private bool closingByHost;
+    private bool strictMode;
 
     public BreakPopup(Action start, Action postpone, Action skip)
     {
@@ -34,6 +36,12 @@ internal partial class BreakPopup : Window
         if (!closingByHost) skip();
     }
 
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (strictMode && !closingByHost) e.Cancel = true;
+    }
+
     internal void RefreshTheme() => ApplyChrome();
 
     internal void Dismiss()
@@ -51,25 +59,22 @@ internal partial class BreakPopup : Window
             SetResourceReference(BackgroundProperty, "Surface");
     }
 
-    internal void Present(BreakState state, nint taskbar)
+    internal void Present(BreakState state, nint taskbar, bool strictMode)
     {
+        this.strictMode = strictMode;
         bool warning = state.Phase == BreakPhase.Warning;
         KindText.Text = state.Kind == BreakKind.Long ? "长休息" : "短休息";
         PhaseText.Text = warning ? "即将开始" : "休息进行中";
         MessageText.Text = warning
             ? "准备离开屏幕，活动一下身体。"
             : "现在是休息时间，可以起身走动、眺望远处或补充水分。";
-        CountdownText.Text = Format(state.Remaining);
-        HintText.Text = warning ? "到点后自动开始休息。" : "休息结束后会自动回到工作计时。";
+        CountdownText.Text = BreakCountdown.Format(state.Remaining);
+        HintText.Text = strictMode ? "到点后全屏休息。" :
+            warning ? "到点后自动开始休息。" : "休息结束后会自动回到工作计时。";
         StartButton.Visibility = warning ? Visibility.Visible : Visibility.Collapsed;
-        PostponeButton.Visibility = state.PostponeUsed ? Visibility.Collapsed : Visibility.Visible;
+        PostponeButton.Visibility = strictMode || state.PostponeUsed ? Visibility.Collapsed : Visibility.Visible;
+        SkipButton.Visibility = strictMode ? Visibility.Collapsed : Visibility.Visible;
         if (!IsVisible) Place(taskbar);
-    }
-
-    private static string Format(TimeSpan value)
-    {
-        value = TimeSpan.FromSeconds(Math.Ceiling(value.TotalSeconds));
-        return value.TotalHours >= 1 ? $"{(int)value.TotalHours}:{value.Minutes:00}:{value.Seconds:00}" : value.ToString(@"mm\:ss");
     }
 
     private void Place(nint taskbar)

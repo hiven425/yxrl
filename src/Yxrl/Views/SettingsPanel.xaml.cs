@@ -118,6 +118,7 @@ internal partial class SettingsPanel : UserControl
         RangeTo.SelectedDate = c.To?.ToDateTime(TimeOnly.MinValue);
         var b = s.Breaks.NormalizeDefaults();
         BreakEnabled.IsChecked = b.Enabled;
+        StrictBreakMode.IsChecked = b.StrictMode;
         MiniInterval.Text = ((int)b.MiniInterval.TotalMinutes).ToString();
         MiniDuration.Text = ((int)b.MiniDuration.TotalSeconds).ToString();
         LongInterval.Text = ((int)b.LongInterval.TotalMinutes).ToString();
@@ -184,7 +185,8 @@ internal partial class SettingsPanel : UserControl
             TimeSpan.FromMinutes(Number(MiniPostpone, (int)current.MiniPostpone.TotalMinutes)),
             TimeSpan.FromMinutes(Number(LongPostpone, (int)current.LongPostpone.TotalMinutes)),
             PauseOnIdle.IsChecked == true,
-            TimeSpan.FromMinutes(Number(IdlePause, (int)current.IdlePauseAfter.TotalMinutes)));
+            TimeSpan.FromMinutes(Number(IdlePause, (int)current.IdlePauseAfter.TotalMinutes)),
+            StrictMode: StrictBreakMode.IsChecked == true);
         if (validate) result.Validate();
         return result;
     }

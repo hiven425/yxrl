@@ -17,7 +17,8 @@
     festivalKind = "solar",
     query = "",
     festivalId = null,
-    toastTimer;
+    toastTimer,
+    breakPreviewTimer;
   const settingsIds = new Set(["general", "calendarSettings", "styles", "festivals", "captureSettings", "translationSettings", "shortcutSettings", "breaks"]);
   const pinVault = DesktopPreview.sessionPin();
   let locked = false,
@@ -297,6 +298,26 @@
   }
   function simpleDialog(title, body) {
     return `<div class="panel-head"><h2>${V.e(title)}</h2>${V.button("dismiss", "关闭", "close")}</div><div class="dialog-body">${body}</div>`;
+  }
+  function showBreakPreview(inProgress) {
+    clearInterval(breakPreviewTimer);
+    const seconds = inProgress ? 5 : 8;
+    const deadline = performance.now() + seconds * 1000;
+    showDialog(SettingsPages.breakPreview(inProgress, seconds), inProgress ? "h2" : '[data-action="break-preview-start"]');
+    const counter = dialog.querySelector("[data-break-preview]");
+    breakPreviewTimer = setInterval(() => {
+      if (!dialog.open || !counter.isConnected) {
+        clearInterval(breakPreviewTimer);
+        return;
+      }
+      const remaining = Math.ceil((deadline - performance.now()) / 1000);
+      if (remaining > 0) counter.textContent = remaining;
+      else if (!inProgress) showBreakPreview(true);
+      else {
+        dialog.close();
+        announce("休息结束");
+      }
+    }, 250);
   }
   function showWeather() {
     const w = state.network === "empty" ? null : M.weatherSamples[state.city];
@@ -664,6 +685,8 @@
     },
     "sound-settings": () => showDialog(SettingsPages.soundForm(state)),
     "preview-sound": playFeedback,
+    "break-preview": () => showBreakPreview(false),
+    "break-preview-start": () => showBreakPreview(true),
     "lock-now": lockNow,
     "login-preview": () =>
       showDialog(
@@ -965,7 +988,13 @@
       updateLeaveTimer();
     });
   }
-  dialog.addEventListener("close", updateLeaveTimer);
+  dialog.addEventListener("cancel", (event) => {
+    if (dialog.querySelector("[data-break-preview]")) event.preventDefault();
+  });
+  dialog.addEventListener("close", () => {
+    clearInterval(breakPreviewTimer);
+    updateLeaveTimer();
+  });
   themeFromSystem.addEventListener("change", paintTheme);
   window.addEventListener("resize", () => {
     updateClock();

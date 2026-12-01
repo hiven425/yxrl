@@ -36,6 +36,7 @@ public partial class App : Application
     private ReminderDelivery? reminderDelivery;
     private BreakScheduler? breakScheduler;
     private BreakPopup? breakPopup;
+    private readonly Dictionary<PixelRect, StrictBreakWindow> strictBreakWindows = [];
     private readonly long breakClockStart = Stopwatch.GetTimestamp();
     private DateTimeOffset BreakTime => DateTimeOffset.UnixEpoch + Stopwatch.GetElapsedTime(breakClockStart);
     private Capture.CaptureTools capture=null!;
@@ -94,7 +95,7 @@ public partial class App : Application
     private ClockAnchor? ActiveAnchor => detected.FirstOrDefault(x=>x.Taskbar==lastBar) ?? detected.FirstOrDefault();
     private void OpenSettings(int section = 0)
     {
-        if(stopping) return;
+        if(stopping || strictBreakWindows.Count > 0) return;
         if(firstScan) { pendingSettingsSection = section; wantSettings=true; return; }
         if (panel.FocusReminderEditor()) return;
         if (settingsWindow is not null) {
@@ -147,12 +148,15 @@ public partial class App : Application
         }
         if (breakScheduler is null) breakScheduler = new(store.Current.Breaks);
         else breakScheduler.UpdateOptions(store.Current.Breaks);
-        if (!store.Current.Breaks.Enabled) breakPopup?.Dismiss();
+        if (!store.Current.Breaks.Enabled) {
+            breakPopup?.Dismiss();
+            CloseStrictBreak();
+        }
         UpdateStatus(); RefreshVisible(DateTime.Now);
     }
     private void ClickClock(ClockAnchor anchor)
     {
-        if(stopping || mouse is null || !store.Current.Clock.Enabled || !detected.Contains(anchor)) return;
+        if(stopping || strictBreakWindows.Count > 0 || mouse is null || !store.Current.Clock.Enabled || !detected.Contains(anchor)) return;
         if (panel.FocusReminderEditor()) return;
         if (settingsWindow is not null) {
             if (!settingsWindow.IsEnabled) { settingsWindow.BringForward(); return; }
@@ -238,14 +242,51 @@ public partial class App : Application
         var state = result.State;
         if (state.Kind is null || state.Phase is not (BreakPhase.Warning or BreakPhase.Break)) {
             breakPopup?.Dismiss();
+            CloseStrictBreak();
             return;
         }
+
+        bool strict = breakScheduler?.Options.StrictMode == true;
+        if (strict && state.Phase == BreakPhase.Break) {
+            breakPopup?.Dismiss();
+            PresentStrictBreak(state);
+            return;
+        }
+        CloseStrictBreak();
 
         if (breakPopup is null) {
             breakPopup = new BreakPopup(StartBreak, PostponeBreak, SkipBreak);
             breakPopup.Closed += (_, _) => breakPopup = null;
         }
-        breakPopup.Present(state, ActiveAnchor?.Taskbar ?? Native.FindWindow("Shell_TrayWnd", null));
+        breakPopup.Present(state, ActiveAnchor?.Taskbar ?? Native.FindWindow("Shell_TrayWnd", null), strict);
+    }
+
+    private void PresentStrictBreak(BreakState state)
+    {
+        var displays = Native.DisplayBounds();
+        bool opening = strictBreakWindows.Count == 0;
+        foreach (var removed in strictBreakWindows.Keys.Where(bounds => !displays.Contains(bounds)).ToArray()) {
+            strictBreakWindows[removed].Dismiss();
+            strictBreakWindows.Remove(removed);
+        }
+        foreach (var display in displays) {
+            if (!strictBreakWindows.TryGetValue(display, out var window))
+                strictBreakWindows.Add(display, window = new StrictBreakWindow());
+            window.Present(state, display);
+        }
+        if (opening && strictBreakWindows.Count > 0) {
+            Native.GetCursorPos(out var cursor);
+            var window = strictBreakWindows.FirstOrDefault(entry => entry.Key.Contains(cursor)).Value
+                ?? strictBreakWindows.Values.First();
+            window.Activate();
+        }
+    }
+
+    private void CloseStrictBreak()
+    {
+        foreach (var window in strictBreakWindows.Values)
+            window.Dismiss();
+        strictBreakWindows.Clear();
     }
 
     private void StartBreak()
@@ -295,6 +336,7 @@ public partial class App : Application
             capture?.Dispose();
             reminderDelivery?.Dispose();
             breakPopup?.Dismiss();
+            CloseStrictBreak();
             holidays?.Dispose();
             SystemEvents.UserPreferenceChanged-=PreferenceChanged;
             listener?.Unregister(null); mouse?.Dispose(); weatherRequest?.Cancel(); weather?.Dispose();
