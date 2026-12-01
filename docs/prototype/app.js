@@ -740,6 +740,11 @@
     },
   };
 
+  const breakPresetValues = {
+    classic: { miniInterval: 10, miniDuration: 20, miniLead: 10, miniPostpone: 2, longInterval: 30, longDuration: 5, longLead: 30, longPostpone: 5, longAfterMiniCount: 2, idlePauseAfter: 5 },
+    focus: { miniInterval: 20, miniDuration: 20, miniLead: 15, miniPostpone: 3, longInterval: 60, longDuration: 5, longLead: 30, longPostpone: 5, longAfterMiniCount: 2, idlePauseAfter: 5 },
+    pomodoro: { miniInterval: 25, miniDuration: 30, miniLead: 15, miniPostpone: 5, longInterval: 50, longDuration: 5, longLead: 30, longPostpone: 5, longAfterMiniCount: 1, idlePauseAfter: 5 },
+  };
   document.addEventListener("click", (event) => {
     const btn = event.target.closest("button");
     if (!btn) return;
@@ -767,6 +772,16 @@
     }
     if (d.pref) {
       toggleOption(d.pref);
+      return;
+    }
+    if (d.breakPreset) {
+      if (d.breakPreset === "reset") {
+        state.breaks = { ...M.initialState().breaks, enabled: state.breaks.enabled };
+      } else if (breakPresetValues[d.breakPreset]) {
+        state.breaks = { ...state.breaks, ...breakPresetValues[d.breakPreset] };
+      }
+      render();
+      focusAfter(`[data-break-preset="${d.breakPreset}"]`);
       return;
     }
     if (d.agendaStyle) {
@@ -846,10 +861,12 @@
       return;
     }
     if (el.dataset.break) {
-      const value = Number(el.value);
-      if (Number.isFinite(value) && value > 0) state.breaks[el.dataset.break] = value;
+      const key = el.dataset.break;
+      const value = Math.trunc(Number(el.value));
+      const min = key === "miniLead" || key === "longLead" ? 0 : 1;
+      if (Number.isFinite(value) && value >= min) state.breaks[key] = value;
       render();
-      focusAfter(`[data-break="${el.dataset.break}"]`);
+      focusAfter(`[data-break="${key}"]`);
       return;
     }
     if (el.id === "sound-tone") {

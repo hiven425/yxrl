@@ -1028,7 +1028,72 @@ internal static class CaptureWindowsChecks
             callbackTools.Dispose();
         }
 
-        Console.WriteLine("通过：文档置顶保护、TextToolWindow 窄窗、ValuePinWindow 圆角、DayDetail 提醒列表、设置拆分页与刷新主题。");
+        // 6. BreakSettingsPage 预设、严格模式、空闲禁用、校验与保存读回
+        var originalBreaks = store.Current.Breaks;
+        var breakPage = new BreakSettingsPage();
+        breakPage.Load(store.Current);
+        Check(breakPage.Draft(true) == Yxrl.Breaks.BreakOptions.Default, "健康休息页初始默认配置不符");
+        All<Button>(breakPage).Single(b => Equals(b.Content, "专注办公 20/60")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var focusBreak = breakPage.Draft(true);
+        Check(focusBreak.MiniInterval == TimeSpan.FromMinutes(20) && focusBreak.LongInterval == TimeSpan.FromMinutes(60), "健康休息 20/60 预设未生效");
+        var strictSwitch = All<CheckBox>(breakPage).Single(c => AutomationProperties.GetName(c) == "严格模式（强制休息）");
+        var miniPostponeBox = All<TextBox>(breakPage).Single(b => AutomationProperties.GetName(b) == "短休息延后");
+        var longPostponeBox = All<TextBox>(breakPage).Single(b => AutomationProperties.GetName(b) == "长休息延后");
+        strictSwitch.IsChecked = true;
+        Check(!miniPostponeBox.IsEnabled && !longPostponeBox.IsEnabled, "开启严格模式后应禁用短/长休息延后输入框");
+        strictSwitch.IsChecked = false;
+        Check(miniPostponeBox.IsEnabled && longPostponeBox.IsEnabled, "关闭严格模式后应恢复延后输入框");
+        var idleSwitch = All<CheckBox>(breakPage).Single(c => AutomationProperties.GetName(c) == "电脑空闲时暂停计时");
+        var idleBox = All<TextBox>(breakPage).Single(b => AutomationProperties.GetName(b) == "空闲暂停阈值");
+        idleSwitch.IsChecked = false;
+        Check(!idleBox.IsEnabled, "关闭空闲暂停后应禁用阈值输入框");
+        idleSwitch.IsChecked = true;
+        Check(idleBox.IsEnabled, "开启空闲暂停后应恢复阈值输入框");
+        All<Button>(breakPage).Single(b => Equals(b.Content, "恢复默认")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(breakPage.Draft(true) == Yxrl.Breaks.BreakOptions.Default, "恢复默认未还原健康休息默认值");
+        var miniIntervalBox = All<TextBox>(breakPage).Single(b => AutomationProperties.GetName(b) == "短休息工作间隔");
+        foreach (string bad in new[] { "0", "abc" })
+        {
+            miniIntervalBox.Text = bad;
+            bool threwBreak = false;
+            try { breakPage.Draft(true); }
+            catch (FormatException) { threwBreak = true; }
+            Check(threwBreak, $"健康休息非法输入 {bad} 应触发校验异常");
+        }
+        using var breakWeather = new WeatherService(store.DirectoryPath);
+        var breakSettings = new SettingsWindow(store, cal, breakWeather, tools, () => { }, () => { }, () => { });
+        try
+        {
+            breakSettings.Left = -20000;
+            breakSettings.Top = -20000;
+            breakSettings.ShowActivated = false;
+            breakSettings.Show();
+            breakSettings.Page.LoadDraft(SettingsSection.Breaks);
+            Pump(40);
+            var winBreakPage = Child<BreakSettingsPage>(breakSettings)!;
+            var applyBtn = (Button)breakSettings.Page.FindName("ApplyButton");
+            var errLine = (TextBlock)breakSettings.Page.FindName("ErrorLine");
+            All<TextBox>(winBreakPage).Single(b => AutomationProperties.GetName(b) == "短休息工作间隔").Text = "abc";
+            Pump(20);
+            Check(!applyBtn.IsEnabled && errLine.Visibility == Visibility.Visible, "健康休息输入非法时应展示错误并禁用应用按钮");
+            All<Button>(winBreakPage).Single(b => Equals(b.Content, "恢复默认")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            All<Button>(winBreakPage).Single(b => Equals(b.Content, "专注办公 20/60")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump(20);
+            Check(applyBtn.IsEnabled, "切回合法预设后应恢复应用按钮");
+            applyBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump(40);
+            var reopenedBreak = new SettingsStore(store.DirectoryPath);
+            reopenedBreak.Load();
+            Check(reopenedBreak.Current.Breaks.MiniInterval == TimeSpan.FromMinutes(20) &&
+                reopenedBreak.Current.Breaks.LongInterval == TimeSpan.FromMinutes(60), "健康休息预设保存后未读回");
+        }
+        finally
+        {
+            if (breakSettings.IsVisible) breakSettings.Close();
+            store.Save(store.Current with { Breaks = originalBreaks });
+        }
+
+        Console.WriteLine("通过：文档置顶保护、TextToolWindow 窄窗、ValuePinWindow 圆角、DayDetail 提醒列表、设置拆分页与健康休息页。");
     }
 
     private static void VerifyRecoveryWindow(string directory)

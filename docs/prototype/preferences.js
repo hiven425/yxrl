@@ -88,23 +88,72 @@ const SettingsPages = (function () {
         section("操作反馈", t("completionSound", "待办完成提示音", link("sound-settings", "声音设置"))),
     );
   }
+  const breakPresets = [
+    ["classic", "经典护眼 10/30", { miniInterval: 10, miniDuration: 20, miniLead: 10, miniPostpone: 2, longInterval: 30, longDuration: 5, longLead: 30, longPostpone: 5, longAfterMiniCount: 2, idlePauseAfter: 5 }],
+    ["focus", "专注办公 20/60", { miniInterval: 20, miniDuration: 20, miniLead: 15, miniPostpone: 3, longInterval: 60, longDuration: 5, longLead: 30, longPostpone: 5, longAfterMiniCount: 2, idlePauseAfter: 5 }],
+    ["pomodoro", "番茄节奏 25/50", { miniInterval: 25, miniDuration: 30, miniLead: 15, miniPostpone: 5, longInterval: 50, longDuration: 5, longLead: 30, longPostpone: 5, longAfterMiniCount: 1, idlePauseAfter: 5 }],
+  ];
   function breaks(state) {
     const b = state.breaks,
       t = (key, title, extra) => toggle("breaks", key, title, b[key], extra),
-      number = (key, title, value, suffix) => `<label class="field"><span>${title}</span><span class="field-inline"><input type="number" min="1" data-break="${key}" value="${value}"><small>${suffix}</small></span></label>`;
+      field = (key, title, value, unit, min = 1, disabled = false) =>
+        `<label class="break-field${disabled ? " is-disabled" : ""}"><span>${title}</span><span class="break-field-ctrl"><input type="number" min="${min}" max="999" data-break="${key}" value="${value}"${disabled ? ' disabled title="严格模式下已停用延后"' : ""}><small>${unit}</small></span></label>`;
+    const tone = !b.enabled ? "muted" : b.strictMode ? "strict" : "active";
+    const summaryText = b.enabled
+      ? `每 ${b.miniInterval} 分钟短休 ${b.miniDuration} 秒 · 累计 ${b.longInterval} 分钟且完成 ${b.longAfterMiniCount} 次短休后长休 ${b.longDuration} 分钟`
+      : "已关闭 · 开启后会在后台按工作时长提醒起身活动";
+    const summaryIcon = !b.enabled ? "info" : b.strictMode ? "monitor" : "clock";
+    const activePreset = breakPresets.find(([, , p]) => Object.entries(p).every(([k, v]) => Number(b[k]) === v))?.[0] || "";
+    const chips = breakPresets
+      .map(([id, label]) => `<button type="button" class="secondary break-chip" data-break-preset="${id}" aria-pressed="${activePreset === id}">${label}</button>`)
+      .join("");
+    const idleInline = `<span class="break-idle-inline${b.pauseOnIdle ? "" : " is-disabled"}"><span>空闲超过</span><input type="number" min="1" max="999" data-break="idlePauseAfter" value="${b.idlePauseAfter}" aria-label="空闲阈值"${b.pauseOnIdle ? "" : " disabled"}><span>分钟</span></span>`;
     return V.settingsFrame(
       "健康休息",
       "breaks",
-      section(
-        "久坐提醒",
-        t("enabled", "启用健康休息提醒") +
-          t("strictMode", "严格模式（强制休息）") +
-          `<p class="muted">严格模式下，短休息和长休息均须等到倒计时结束。Windows 版会在所有显示器全屏显示。</p>` +
-          (b.strictMode ? `<div class="option-note">${link("break-preview", "预览严格休息")}</div>` : ""),
-      ) +
-        section("短休息", number("miniInterval", "工作间隔", b.miniInterval, "分钟") + number("miniDuration", "休息时长", b.miniDuration, "秒") + number("miniLead", "提前提示", b.miniLead, "秒")) +
-        section("长休息", number("longInterval", "工作间隔", b.longInterval, "分钟") + number("longDuration", "休息时长", b.longDuration, "分钟") + number("longAfterMiniCount", "短休息次数", b.longAfterMiniCount, "次")) +
-        section("暂停条件", t("pauseOnIdle", "电脑空闲时暂停计时") + number("idlePauseAfter", "空闲阈值", b.idlePauseAfter, "分钟")),
+      `<section class="option-group break-hero">
+        ${t("enabled", "启用健康休息提醒")}
+        <div class="break-summary" data-tone="${tone}" role="status">
+          ${V.icon(summaryIcon, 15)}
+          <span>${summaryText}</span>
+          ${b.enabled && b.strictMode ? '<em class="break-strict-pill">全屏强制</em>' : ""}
+        </div>
+        <div class="break-presets">
+          <span class="break-presets-label">推荐节律</span>
+          <div class="break-presets-list">${chips}</div>
+          <button type="button" class="secondary break-chip break-reset" data-break-preset="reset">恢复默认</button>
+        </div>
+      </section>
+      <section class="option-group break-rhythm-card" data-enabled="${b.enabled}">
+        <div class="break-head">
+          <div><h3>短休息<span class="break-badge is-accent">高频护眼</span></h3><small>每轮工作结束后提醒起身活动</small></div>
+        </div>
+        <div class="break-grid">
+          ${field("miniInterval", "工作间隔", b.miniInterval, "分钟")}
+          ${field("miniDuration", "休息时长", b.miniDuration, "秒")}
+          ${field("miniLead", "提前提示", b.miniLead, "秒", 0)}
+          ${field("miniPostpone", "延后时长", b.miniPostpone ?? 2, "分钟", 1, b.strictMode)}
+        </div>
+        <hr class="break-divider">
+        <div class="break-head">
+          <div><h3>长休息<span class="break-badge">深度放松</span></h3><small>累计工作与短休次数均达标后触发</small></div>
+        </div>
+        <div class="break-grid">
+          ${field("longInterval", "累计工作", b.longInterval, "分钟")}
+          ${field("longDuration", "休息时长", b.longDuration, "分钟")}
+          ${field("longLead", "提前提示", b.longLead, "秒", 0)}
+          ${field("longPostpone", "延后时长", b.longPostpone ?? 5, "分钟", 1, b.strictMode)}
+          ${field("longAfterMiniCount", "触发前短休", b.longAfterMiniCount, "次")}
+          <div class="break-hint">提前提示填 0 关闭预告；严格模式停用延后</div>
+        </div>
+      </section>
+      <section class="option-group break-mode-card" data-enabled="${b.enabled}">
+        ${t("strictMode", "严格模式（强制休息）", b.strictMode ? link("break-preview", "预览严格休息") : "")}
+        <p class="break-subnote">短休息与长休息均全屏倒计时，停用延后和跳过，Windows 版会在所有显示器全屏显示。</p>
+        <hr class="break-divider">
+        ${t("pauseOnIdle", "电脑空闲时暂停计时", idleInline)}
+        <p class="break-subnote">连续无键鼠操作达到阈值后自动暂停，恢复操作后继续累计。</p>
+      </section>`,
     );
   }
   function breakPreview(inProgress, seconds) {

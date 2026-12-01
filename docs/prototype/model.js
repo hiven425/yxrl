@@ -282,6 +282,8 @@ const CalendarModel = (() => {
         longAfterMiniCount: 2,
         miniLead: 10,
         longLead: 30,
+        miniPostpone: 2,
+        longPostpone: 5,
         pauseOnIdle: true,
         idlePauseAfter: 5,
       },
