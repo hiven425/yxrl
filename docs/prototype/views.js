@@ -16,6 +16,7 @@ const CalendarViews = (function () {
     ["calendarSettings", "calendar", "日历设置"],
     ["general", "settings", "软件设置"],
     ["captureSettings", "capture", "截图与翻译"],
+    ["breaks", "clock", "健康休息"],
   ];
   const kindNames = { solar: "公历", lunar: "农历", dynamic: "动态" };
   const repeats = { none: "不重复", daily: "每天", weekly: "每周" };
@@ -185,6 +186,7 @@ const CalendarViews = (function () {
       ["styles", "sliders", "任务栏时钟"],
       ["festivals", "flag", "节日管理"],
       ["captureSettings", "capture", "截图与翻译"],
+      ["breaks", "clock", "健康休息"],
     ]
       .map(
         ([id, g, label]) =>

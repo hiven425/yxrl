@@ -18,7 +18,7 @@
     query = "",
     festivalId = null,
     toastTimer;
-  const settingsIds = new Set(["general", "calendarSettings", "styles", "festivals", "captureSettings"]);
+  const settingsIds = new Set(["general", "calendarSettings", "styles", "festivals", "captureSettings", "breaks"]);
   const pinVault = DesktopPreview.sessionPin();
   let locked = false,
     pinMode = "",
@@ -122,6 +122,7 @@
       calendarSettings: () => SettingsPages.calendar(state),
       general: () => SettingsPages.general(state),
       captureSettings: () => CapturePreview.settings(),
+      breaks: () => SettingsPages.breaks(state),
     };
     host.innerHTML = screens[page]();
     if (page === "month" || page === "day") {
@@ -817,6 +818,13 @@
       if (key === "weekStart") state.scrollStart = null;
       render();
       focusAfter('[data-choice="' + el.dataset.choice + '"]');
+      return;
+    }
+    if (el.dataset.break) {
+      const value = Number(el.value);
+      if (Number.isFinite(value) && value > 0) state.breaks[el.dataset.break] = value;
+      render();
+      focusAfter(`[data-break="${el.dataset.break}"]`);
       return;
     }
     if (el.id === "sound-tone") {

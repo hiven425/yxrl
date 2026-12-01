@@ -35,6 +35,7 @@ try
     await HolidayChecks.Verify(directory.FullName);
     if (args.Contains("--holidays")) return;
     ReminderChecks.Verify(directory.FullName);
+    BreakChecks.Verify(directory.FullName);
     await CaptureChecks.Run(directory.FullName,args);
     if(args.Contains("--weather")) {
         using var service=new WeatherService(directory.FullName);

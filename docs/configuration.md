@@ -172,6 +172,15 @@
     ]
   },
   "weather": { "location": null, "directConnection": false },
+  "breaks": {
+    "enabled": true,
+    "miniInterval": "00:10:00", "miniDuration": "00:00:20",
+    "longInterval": "00:30:00", "longDuration": "00:05:00",
+    "longAfterMiniCount": 2,
+    "miniLead": "00:00:10", "longLead": "00:00:30",
+    "miniPostpone": "00:02:00", "longPostpone": "00:05:00",
+    "pauseOnIdle": true, "idlePauseAfter": "00:05:00"
+  },
   "capture": {
     "enabled": true,
     "shortcuts": {
@@ -188,6 +197,8 @@
   }
 }
 ```
+
+`settings.json` 的 `breaks` 对象保存久坐提醒设置。`miniInterval` 和 `longInterval` 是工作间隔，`miniDuration` 和 `longDuration` 是休息时长，均使用 .NET `TimeSpan` 字符串。`longAfterMiniCount` 表示进入一次长休息前完成的短休息次数。预告、延后和空闲暂停也按 `TimeSpan` 保存。旧配置没有 `breaks` 时使用 Stretchly 风格的默认值，首次保存设置时写入完整对象。
 
 **`reminders.json`** 保存桌面版的一次性日期提醒。事项时间按保存时的本机时区解析并保留偏移量。提前量接受 0 至 43,200 整数分钟，默认 10 分钟。弹框时间等于事项时间减去提前量。送达收据用 UTC 存储，修改标题保留收据，换时间或提前量会重新安排提醒。
 

@@ -23,6 +23,8 @@ internal struct MonitorInfo { public int Size; public PixelRect Monitor, Work; p
 internal struct Margins { public int Left, Right, Top, Bottom; }
 internal static class Native
 {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInputInfo { public uint Size; public uint Time; }
     internal enum BackdropKind { None = 0, Mica = 2, Acrylic = 3, Tabbed = 4 }
     internal delegate bool EnumProc(nint hwnd, nint param);
     internal delegate nint MouseProc(int code, nint message, nint data);
@@ -35,6 +37,7 @@ internal static class Native
     [DllImport("user32", CharSet=CharSet.Unicode)] internal static extern nint FindWindow(string name, string? title);
     [DllImport("user32")] internal static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32")] internal static extern bool GetCursorPos(out PixelPoint point);
+    [DllImport("user32")] private static extern bool GetLastInputInfo(ref LastInputInfo info);
     [DllImport("user32")] internal static extern bool GetWindowRect(nint hwnd, out PixelRect rect);
     [DllImport("user32", CharSet=CharSet.Unicode)] private static extern int GetClassName(nint hwnd, StringBuilder output, int size);
     [DllImport("user32")] internal static extern nint GetAncestor(nint hwnd, uint flags);
@@ -118,6 +121,15 @@ internal static class Native
     internal static bool OnTaskbar(nint hwnd, PixelPoint point) => GetAncestor(WindowFromPoint(point),2) == hwnd;
     internal static nint WindowAbove(nint hwnd) => GetWindow(hwnd,3);
     internal static bool IsTopmost(nint hwnd) => (GetStyle(hwnd,-20) & 0x8) != 0;
+
+    internal static TimeSpan UserIdleTime()
+    {
+        var info = new LastInputInfo { Size = (uint)Marshal.SizeOf<LastInputInfo>() };
+        if (!GetLastInputInfo(ref info)) return TimeSpan.Zero;
+        uint now = unchecked((uint)Environment.TickCount);
+        uint elapsed = unchecked(now - info.Time);
+        return TimeSpan.FromMilliseconds(elapsed);
+    }
 
     internal static bool ClipWindow(nint hwnd, PixelRect? relativeBounds)
     {

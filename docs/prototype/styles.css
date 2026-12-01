@@ -999,6 +999,14 @@ body:not([data-page="clock"]) .taskbar-calendar::after {
 .field input:disabled {
   opacity: 0.55;
 }
+.field-inline {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.field-inline input {
+  flex: 1;
+}
 .field-pair {
   display: grid;
   grid-template-columns: 1fr 1fr;

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Yxrl.Breaks;
 
 namespace Yxrl;
 
@@ -33,6 +34,7 @@ internal sealed record Preferences(ClockOptions Clock, CalendarOptions Calendar,
 {
     public Capture.CaptureOptions Capture { get; init; } = new();
     public Capture.TranslationOptions Translation { get; init; } = new();
+    public BreakOptions Breaks { get; init; } = new();
 }
 internal sealed class SettingsStore(string directory)
 {
@@ -68,6 +70,8 @@ internal sealed class SettingsStore(string directory)
             var city = doc["weather"]?["location"]?.Deserialize<City>(Json);
             if (city is { HasValidLocation: false })
                 throw new JsonException("城市位置无效");
+            var breaks = doc["breaks"]?.Deserialize<BreakOptions>(Json) ?? new();
+            ValidateBreaks(breaks);
             _ = Bool(doc["general"], "closeOnBlur", true);
             var disabled = doc["festivals"]?["disabledIds"]?.Deserialize<string[]>() ?? [];
             var custom = doc["festivals"]?["customRules"]?.Deserialize<FestivalRule[]>(Json) ?? [];
@@ -79,7 +83,8 @@ internal sealed class SettingsStore(string directory)
                 capture = PreserveShortcutBindings(capture, shortcuts);
             var translation = doc["translation"]?.Deserialize<Capture.TranslationOptions>(Json) ?? new();
             capture.Validate(); translation.Validate();
-            Current = new(clock, calendar, city, Bool(doc["weather"], "directConnection", false)) { Capture = capture, Translation = translation };
+            Current = new(clock, calendar, city, Bool(doc["weather"], "directConnection", false))
+            { Capture = capture, Translation = translation, Breaks = breaks };
             original = doc;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException)
@@ -114,11 +119,14 @@ internal sealed class SettingsStore(string directory)
             throw new FormatException("请选择完整的周数起止日期，结束日期应晚于或等于开始日期。");
     }
 
+    public static void ValidateBreaks(BreakOptions breaks) => breaks.Validate();
+
     public void Save(Preferences next)
     {
         if (ReadError is not null) throw new IOException(ReadError);
         ClockFormatter.Validate(next.Clock);
         ValidateCalendar(next.Calendar);
+        ValidateBreaks(next.Breaks);
         next.Capture.Validate(); next.Translation.Validate();
         var doc = (JsonObject)original.DeepClone();
         JsonObject Section(string name) => (JsonObject)(doc[name] ??= new JsonObject());
@@ -135,6 +143,9 @@ internal sealed class SettingsStore(string directory)
         var weather = Section("weather");
         weather["location"] = JsonSerializer.SerializeToNode(next.City, Json);
         weather["directConnection"] = next.DirectWeatherConnection;
+        var breaks = Section("breaks");
+        foreach (var pair in JsonSerializer.SerializeToNode(next.Breaks, Json)!.AsObject())
+            breaks[pair.Key] = pair.Value?.DeepClone();
         var capture = Section("capture");
         capture["enabled"] = next.Capture.Enabled;
         var shortcuts = (JsonObject)(capture["shortcuts"] ??= new JsonObject());

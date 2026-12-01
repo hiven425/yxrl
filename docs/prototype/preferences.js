@@ -88,6 +88,19 @@ const SettingsPages = (function () {
         section("操作反馈", t("completionSound", "待办完成提示音", link("sound-settings", "声音设置"))),
     );
   }
+  function breaks(state) {
+    const b = state.breaks,
+      t = (key, title, extra) => toggle("breaks", key, title, b[key], extra),
+      number = (key, title, value, suffix) => `<label class="field"><span>${title}</span><span class="field-inline"><input type="number" min="1" data-break="${key}" value="${value}"><small>${suffix}</small></span></label>`;
+    return V.settingsFrame(
+      "健康休息",
+      "breaks",
+      section("久坐提醒", t("enabled", "启用健康休息提醒") + `<p class="muted">按工作时长提醒起身活动。原型只演示设置状态，Windows 版由本机计时和空闲检测驱动。</p>`) +
+        section("短休息", number("miniInterval", "工作间隔", b.miniInterval, "分钟") + number("miniDuration", "休息时长", b.miniDuration, "秒") + number("miniLead", "提前提示", b.miniLead, "秒")) +
+        section("长休息", number("longInterval", "工作间隔", b.longInterval, "分钟") + number("longDuration", "休息时长", b.longDuration, "分钟") + number("longAfterMiniCount", "短休息次数", b.longAfterMiniCount, "次")) +
+        section("暂停条件", t("pauseOnIdle", "电脑空闲时暂停计时") + number("idlePauseAfter", "空闲阈值", b.idlePauseAfter, "分钟")),
+    );
+  }
   function weekForm(range) {
     return `<form id="range-form"><div class="panel-head"><h2>周数日期范围</h2>${V.button("dismiss", "关闭", "close")}</div><div class="form-body">
       <label class="field">开始日期<input type="date" name="from" required min="2026-01-01" max="2027-12-31" value="${V.e(range?.from || "2026-09-01")}"></label>
@@ -104,5 +117,5 @@ const SettingsPages = (function () {
       title = setup ? "启用隐私锁" : mode === "disable" ? "关闭隐私锁" : "解锁个人日历";
     return `<form id="pin-form"><div class="panel-head"><h2>${title}</h2>${V.button("dismiss", "关闭", "close")}</div><div class="form-body"><p class="muted">${setup ? "输入本次演示专用的 4 至 8 位数字。刷新页面后清除。" : "请输入本次演示设置的 PIN。"}</p><label class="field">演示 PIN<input name="pin" type="password" inputmode="numeric" pattern="[0-9]{4,8}" minlength="4" maxlength="8" autocomplete="off" required></label>${setup ? '<label class="field">再输入一次<input name="confirmation" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" autocomplete="off" required></label>' : ""}<p class="form-error" role="alert"></p><div class="form-actions"><button class="secondary" type="button" data-action="dismiss">取消</button><button class="primary" type="submit">${setup ? "启用" : title}</button></div></div></form>`;
   }
-  return { calendar, general, holidayStatus, weekForm, soundForm, pinForm, categories, tones };
+  return { calendar, general, breaks, holidayStatus, weekForm, soundForm, pinForm, categories, tones };
 })();

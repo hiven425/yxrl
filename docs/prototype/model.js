@@ -272,6 +272,18 @@ const CalendarModel = (() => {
         tone: "soft",
         volume: 35,
       },
+      breaks: {
+        enabled: true,
+        miniInterval: 10,
+        miniDuration: 20,
+        longInterval: 30,
+        longDuration: 5,
+        longAfterMiniCount: 2,
+        miniLead: 10,
+        longLead: 30,
+        pauseOnIdle: true,
+        idlePauseAfter: 5,
+      },
       items: [
         {
           id: "review",

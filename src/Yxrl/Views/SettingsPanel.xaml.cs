@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Yxrl.Breaks;
 
 namespace Yxrl.Views;
 
@@ -112,6 +113,19 @@ internal partial class SettingsPanel : UserControl
         RangeBox.IsChecked = c.From.HasValue;
         RangeFrom.SelectedDate = c.From?.ToDateTime(TimeOnly.MinValue);
         RangeTo.SelectedDate = c.To?.ToDateTime(TimeOnly.MinValue);
+        var b = s.Breaks.NormalizeDefaults();
+        BreakEnabled.IsChecked = b.Enabled;
+        MiniInterval.Text = ((int)b.MiniInterval.TotalMinutes).ToString();
+        MiniDuration.Text = ((int)b.MiniDuration.TotalSeconds).ToString();
+        LongInterval.Text = ((int)b.LongInterval.TotalMinutes).ToString();
+        LongDuration.Text = ((int)b.LongDuration.TotalMinutes).ToString();
+        MiniWarning.Text = ((int)b.MiniLead.TotalSeconds).ToString();
+        LongWarning.Text = ((int)b.LongLead.TotalSeconds).ToString();
+        MiniPostpone.Text = ((int)b.MiniPostpone.TotalMinutes).ToString();
+        LongPostpone.Text = ((int)b.LongPostpone.TotalMinutes).ToString();
+        MiniCount.Text = b.LongAfterMiniCount.ToString();
+        IdlePause.Text = ((int)b.IdlePauseAfter.TotalMinutes).ToString();
+        PauseOnIdle.IsChecked = b.PauseOnIdle;
         city = s.City;
         DirectWeather.IsChecked = s.DirectWeatherConnection;
         CityLabel.Text = city?.Label ?? "尚未选择城市";
@@ -136,7 +150,33 @@ internal partial class SettingsPanel : UserControl
         }
         var cal = new CalendarOptions(LunarBox.IsChecked == true, MarkBox.IsChecked == true, OutsideBox.IsChecked == true,
             Hour12.IsChecked == true, WeekBox.IsChecked == true, Math.Max(0, WeekStart.SelectedIndex), from, to);
-        return new(clock, cal, city, DirectWeather.IsChecked == true) { Capture=CapturePage.Options, Translation=CapturePage.Translation };
+        return new(clock, cal, city, DirectWeather.IsChecked == true)
+        { Capture = CapturePage.Options, Translation = CapturePage.Translation, Breaks = BreakDraft(validateRange) };
+    }
+
+    private BreakOptions BreakDraft(bool validate)
+    {
+        var current = store.Current.Breaks.NormalizeDefaults();
+        int Number(TextBox box, int fallback)
+        {
+            if (int.TryParse(box.Text.Trim(), out var value)) return value;
+            if (validate) throw new FormatException("健康休息设置需要填写整数。");
+            return fallback;
+        }
+        var result = new BreakOptions(BreakEnabled.IsChecked == true,
+            TimeSpan.FromMinutes(Number(MiniInterval, (int)current.MiniInterval.TotalMinutes)),
+            TimeSpan.FromSeconds(Number(MiniDuration, (int)current.MiniDuration.TotalSeconds)),
+            TimeSpan.FromMinutes(Number(LongInterval, (int)current.LongInterval.TotalMinutes)),
+            TimeSpan.FromMinutes(Number(LongDuration, (int)current.LongDuration.TotalMinutes)),
+            Number(MiniCount, current.LongAfterMiniCount),
+            TimeSpan.FromSeconds(Number(MiniWarning, (int)current.MiniLead.TotalSeconds)),
+            TimeSpan.FromSeconds(Number(LongWarning, (int)current.LongLead.TotalSeconds)),
+            TimeSpan.FromMinutes(Number(MiniPostpone, (int)current.MiniPostpone.TotalMinutes)),
+            TimeSpan.FromMinutes(Number(LongPostpone, (int)current.LongPostpone.TotalMinutes)),
+            PauseOnIdle.IsChecked == true,
+            TimeSpan.FromMinutes(Number(IdlePause, (int)current.IdlePauseAfter.TotalMinutes)));
+        if (validate) result.Validate();
+        return result;
     }
 
     private void SectionChanged(object sender, SelectionChangedEventArgs e)
@@ -156,6 +196,7 @@ internal partial class SettingsPanel : UserControl
         WeatherPage.Visibility = Nav.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
         CapturePage.Visibility = Nav.SelectedIndex == CaptureSettingsPage.Section ? Visibility.Visible : Visibility.Collapsed;
         AboutPage.Visibility = Nav.SelectedIndex == 4 ? Visibility.Visible : Visibility.Collapsed;
+        BreakPage.Visibility = Nav.SelectedIndex == 5 ? Visibility.Visible : Visibility.Collapsed;
         LivePreview.Visibility = ClockPage.Visibility;
         BodyScroll.ScrollToTop();
     }
@@ -190,6 +231,14 @@ internal partial class SettingsPanel : UserControl
     {
         if (!loading) RefreshDraft();
     }
+    private void BreakDraftChanged(object sender, RoutedEventArgs e)
+    {
+        if (!loading) RefreshDraft();
+    }
+    private void BreakDraftChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!loading) RefreshDraft();
+    }
     private void RefreshDraft()
     {
         saveError = null;
@@ -198,6 +247,14 @@ internal partial class SettingsPanel : UserControl
         CountdownGroup.Visibility = custom || (Preset.SelectedItem as ClockStyleTile)?.Id == "countdown" ? Visibility.Visible : Visibility.Collapsed;
         RangeBox.IsEnabled = WeekBox.IsChecked == true;
         RangeGroup.Visibility = RangeBox.IsEnabled && RangeBox.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        try
+        {
+            var b = BreakDraft(true);
+            BreakStatus.Text = b.Enabled
+                ? $"已启用 · 工作 {b.MiniInterval.TotalMinutes:0} 分钟后短休息 {b.MiniDuration.TotalSeconds:0} 秒。"
+                : "已关闭。开启后会在后台按工作时长提醒起身活动。";
+        }
+        catch (FormatException) { BreakStatus.Text = "设置尚未完整，应用前会提示需要修正的字段。"; }
         Tick(DateTime.Now);
     }
     private void ChooseCustom(object sender, RoutedEventArgs e)

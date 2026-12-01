@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Threading;
 using Microsoft.Win32;
+using Yxrl.Breaks;
 using Yxrl.Desktop;
 using Yxrl.Views;
 
@@ -33,6 +34,10 @@ public partial class App : Application
     private WeatherService weather=null!;
     private CalendarWindow panel=null!;
     private ReminderDelivery? reminderDelivery;
+    private BreakScheduler? breakScheduler;
+    private BreakPopup? breakPopup;
+    private readonly long breakClockStart = Stopwatch.GetTimestamp();
+    private DateTimeOffset BreakTime => DateTimeOffset.UnixEpoch + Stopwatch.GetElapsedTime(breakClockStart);
     private Capture.CaptureTools capture=null!;
     private SettingsWindow? settingsWindow;
     private CancellationTokenSource? weatherRequest;
@@ -52,6 +57,7 @@ public partial class App : Application
         Theme.Apply();
         var directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yxrl");
         store=new(directory); store.Load();
+        breakScheduler = new(store.Current.Breaks);
         holidays = new HolidaySync(directory);
         calendar = new CalendarService(store, holidays.Schedules);
         weather=new(directory); weather.Load();
@@ -83,6 +89,7 @@ public partial class App : Application
         settingsWindow?.RefreshTheme();
         capture?.RefreshTheme();
         reminderDelivery?.RefreshTheme();
+        breakPopup?.RefreshTheme();
     });
     private ClockAnchor? ActiveAnchor => detected.FirstOrDefault(x=>x.Taskbar==lastBar) ?? detected.FirstOrDefault();
     private void OpenSettings(int section = 0)
@@ -138,6 +145,9 @@ public partial class App : Application
             weatherCity=store.Current.City?.Id; directWeatherConnection=store.Current.DirectWeatherConnection;
             weatherRequest?.Cancel();
         }
+        if (breakScheduler is null) breakScheduler = new(store.Current.Breaks);
+        else breakScheduler.UpdateOptions(store.Current.Breaks);
+        if (!store.Current.Breaks.Enabled) breakPopup?.Dismiss();
         UpdateStatus(); RefreshVisible(DateTime.Now);
     }
     private void ClickClock(ClockAnchor anchor)
@@ -174,6 +184,8 @@ public partial class App : Application
             if(settingsWindow is { IsVisible: true, WindowState: not WindowState.Minimized })
                 settingsWindow.Page.Tick(now);
             var checkTime = new DateTimeOffset(now);
+            if (breakScheduler is { Options.Enabled: true })
+                HandleBreak(breakScheduler.Tick(BreakTime, Native.UserIdleTime()));
             if (holidays.ShouldCheck(checkTime)) _ = holidays.CheckAsync(checkTime);
         }
         if(store.Current.City is { } city && weatherRequest is null && utc>=nextWeather) RefreshWeather(city);
@@ -220,6 +232,36 @@ public partial class App : Application
             otherClock ? "优效日历正在使用原时间位置。正常退出优效后，这里会自动接入。" :
             "正在等待 Windows 任务栏显示原时钟。检测到后会自动接入。");
     }
+
+    private void HandleBreak(BreakTickResult result)
+    {
+        var state = result.State;
+        if (state.Kind is null || state.Phase is not (BreakPhase.Warning or BreakPhase.Break)) {
+            breakPopup?.Dismiss();
+            return;
+        }
+
+        if (breakPopup is null) {
+            breakPopup = new BreakPopup(StartBreak, PostponeBreak, SkipBreak);
+            breakPopup.Closed += (_, _) => breakPopup = null;
+        }
+        breakPopup.Present(state, ActiveAnchor?.Taskbar ?? Native.FindWindow("Shell_TrayWnd", null));
+    }
+
+    private void StartBreak()
+    {
+        if (!stopping && breakScheduler is not null) HandleBreak(breakScheduler.Start(BreakTime));
+    }
+
+    private void PostponeBreak()
+    {
+        if (!stopping && breakScheduler is not null) HandleBreak(breakScheduler.Postpone(BreakTime));
+    }
+
+    private void SkipBreak()
+    {
+        if (!stopping && breakScheduler is not null) HandleBreak(breakScheduler.Skip(BreakTime));
+    }
     private void RefreshVisible(DateTime now, bool recolor=false)
     {
         var clickable = new List<ClockAnchor>();
@@ -252,6 +294,7 @@ public partial class App : Application
         if(owner) {
             capture?.Dispose();
             reminderDelivery?.Dispose();
+            breakPopup?.Dismiss();
             holidays?.Dispose();
             SystemEvents.UserPreferenceChanged-=PreferenceChanged;
             listener?.Unregister(null); mouse?.Dispose(); weatherRequest?.Cancel(); weather?.Dispose();
