@@ -48,16 +48,20 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        bool launchedAtSignIn = e.Args.Contains(LoginStartup.Argument, StringComparer.OrdinalIgnoreCase);
         instance=new Mutex(true,InstanceKey,out owner);
         openSignal=new EventWaitHandle(false,EventResetMode.AutoReset,InstanceKey+".Open");
         if (!owner) {
-            foreach(var p in Process.GetProcessesByName("Yxrl")) { using(p) if(p.Id!=Environment.ProcessId) Native.AllowSetForegroundWindow(p.Id); }
-            openSignal.Set(); Shutdown(); return;
+            if (!launchedAtSignIn) {
+                foreach(var p in Process.GetProcessesByName("Yxrl")) { using(p) if(p.Id!=Environment.ProcessId) Native.AllowSetForegroundWindow(p.Id); }
+                openSignal.Set();
+            }
+            Shutdown(); return;
         }
         wantSettings = e.Args.Contains("--settings", StringComparer.OrdinalIgnoreCase);
         Theme.Apply();
         var directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yxrl");
-        store=new(directory); store.Load();
+        store=new(directory, new LoginStartup(LoginStartup.RunKey, Environment.ProcessPath)); store.Load();
         breakScheduler = new(store.Current.Breaks);
         holidays = new HolidaySync(directory);
         calendar = new CalendarService(store, holidays.Schedules);

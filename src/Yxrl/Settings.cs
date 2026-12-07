@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Yxrl.Breaks;
+using Yxrl.Desktop;
 
 namespace Yxrl;
 
@@ -32,11 +33,12 @@ internal sealed record City(long Id, string Name, double Latitude, double Longit
 }
 internal sealed record Preferences(ClockOptions Clock, CalendarOptions Calendar, City? City, bool DirectWeatherConnection = false)
 {
+    public bool AutoStart { get; init; }
     public Capture.CaptureOptions Capture { get; init; } = new();
     public Capture.TranslationOptions Translation { get; init; } = new();
     public BreakOptions Breaks { get; init; } = new();
 }
-internal sealed class SettingsStore(string directory)
+internal sealed class SettingsStore(string directory, LoginStartup? startup = null)
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     public string DirectoryPath { get; } = directory;
@@ -84,7 +86,7 @@ internal sealed class SettingsStore(string directory)
             var translation = doc["translation"]?.Deserialize<Capture.TranslationOptions>(Json) ?? new();
             capture.Validate(); translation.Validate();
             Current = new(clock, calendar, city, Bool(doc["weather"], "directConnection", false))
-            { Capture = capture, Translation = translation, Breaks = breaks };
+            { AutoStart = Bool(doc["general"], "autoStart", false), Capture = capture, Translation = translation, Breaks = breaks };
             original = doc;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException)
@@ -131,6 +133,7 @@ internal sealed class SettingsStore(string directory)
         var doc = (JsonObject)original.DeepClone();
         JsonObject Section(string name) => (JsonObject)(doc[name] ??= new JsonObject());
         doc["schemaVersion"] = 1;
+        Section("general")["autoStart"] = next.AutoStart;
         var clock = Section("clock");
         clock["enabled"] = next.Clock.Enabled; clock["preset"] = next.Clock.Preset;
         clock["lines"] = new JsonArray(next.Clock.Top, next.Clock.Bottom);
@@ -158,7 +161,11 @@ internal sealed class SettingsStore(string directory)
         translation["model"] = next.Translation.Model;
         translation["targetLanguage"] = next.Translation.TargetLanguage;
         Directory.CreateDirectory(DirectoryPath);
-        WriteAtomic(FilePath, doc.ToJsonString(Json));
+        string contents = doc.ToJsonString(Json);
+        if (startup is not null && next.AutoStart != Current.AutoStart)
+            startup.Save(next.AutoStart, () => WriteAtomic(FilePath, contents));
+        else
+            WriteAtomic(FilePath, contents);
         original = doc;
         Current = next;
     }

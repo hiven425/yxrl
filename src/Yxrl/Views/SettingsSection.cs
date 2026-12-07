@@ -9,5 +9,6 @@ internal static class SettingsSection
     public const int Translation = 4;
     public const int Shortcuts = 5;
     public const int Breaks = 6;
-    public const int About = 7;
+    public const int General = 7;
+    public const int About = 8;
 }

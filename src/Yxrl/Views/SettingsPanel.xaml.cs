@@ -117,6 +117,7 @@ internal partial class SettingsPanel : UserControl
         RangeFrom.SelectedDate = c.From?.ToDateTime(TimeOnly.MinValue);
         RangeTo.SelectedDate = c.To?.ToDateTime(TimeOnly.MinValue);
         BreakPage.Load(s);
+        AutoStartBox.IsChecked = s.AutoStart;
         city = s.City;
         DirectWeather.IsChecked = s.DirectWeatherConnection;
         CityLabel.Text = city?.Label ?? "尚未选择城市";
@@ -149,7 +150,7 @@ internal partial class SettingsPanel : UserControl
             LongShot = CapturePage.LongShotOptions
         };
         return new(clock, cal, city, DirectWeather.IsChecked == true)
-        { Capture = cap, Translation = TranslationPage.Translation, Breaks = BreakPage.Draft(validateRange) };
+        { AutoStart = AutoStartBox.IsChecked == true, Capture = cap, Translation = TranslationPage.Translation, Breaks = BreakPage.Draft(validateRange) };
     }
 
     private void SectionChanged(object sender, SelectionChangedEventArgs e)
@@ -171,6 +172,7 @@ internal partial class SettingsPanel : UserControl
         TranslationPage.Visibility = Nav.SelectedIndex == SettingsSection.Translation ? Visibility.Visible : Visibility.Collapsed;
         ShortcutPage.Visibility = Nav.SelectedIndex == SettingsSection.Shortcuts ? Visibility.Visible : Visibility.Collapsed;
         BreakPage.Visibility = Nav.SelectedIndex == SettingsSection.Breaks ? Visibility.Visible : Visibility.Collapsed;
+        GeneralPage.Visibility = Nav.SelectedIndex == SettingsSection.General ? Visibility.Visible : Visibility.Collapsed;
         AboutPage.Visibility = Nav.SelectedIndex == SettingsSection.About ? Visibility.Visible : Visibility.Collapsed;
         LivePreview.Visibility = ClockPage.Visibility;
         BodyScroll.ScrollToTop();
@@ -290,7 +292,7 @@ internal partial class SettingsPanel : UserControl
         saveError = null;
         try { capture.Save(Draft(true), TranslationPage.EditedSecret); CancelSearch(); saved(); }
         catch (Capture.ShotBindingException ex) { SelectSection(SettingsSection.Shortcuts); ShortcutPage.ShowConflict(ex.Action, ex.Message); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or System.ComponentModel.Win32Exception) {
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or System.ComponentModel.Win32Exception or System.Security.SecurityException) {
             saveError = ex.Message;
             Tick(DateTime.Now);
         }

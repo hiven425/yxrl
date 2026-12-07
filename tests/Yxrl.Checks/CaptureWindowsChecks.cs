@@ -14,6 +14,7 @@ using System.Xml.Linq;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Microsoft.Win32;
 using Yxrl;
 using Yxrl.Capture;
 using Yxrl.Desktop;
@@ -94,6 +95,7 @@ internal static class CaptureWindowsChecks
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown, Resources = CalendarResources() };
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         Theme.Apply();
+        VerifyLoginStartup(directory);
         var fixture = new Window
         {
             Title = "YXRL 截图公开验收样例",
@@ -1094,6 +1096,77 @@ internal static class CaptureWindowsChecks
         }
 
         Console.WriteLine("通过：文档置顶保护、TextToolWindow 窄窗、ValuePinWindow 圆角、DayDetail 提醒列表、设置拆分页与健康休息页。");
+    }
+
+    private static void VerifyLoginStartup(string directory)
+    {
+        var settingsPath = Path.Combine(directory, "login-startup");
+        Directory.CreateDirectory(settingsPath);
+        var registryPath = $@"Software\Yxrl.Checks.LoginStartup.{Guid.NewGuid():N}";
+        const string executable = @"C:\Program Files\YXRL\Yxrl.exe";
+        const string otherValue = "AnotherApplication";
+        var startup = new LoginStartup(registryPath, executable);
+        var store = new SettingsStore(settingsPath, startup);
+        File.WriteAllText(store.FilePath, "{\"general\":{\"closeOnBlur\":false}}");
+        store.Load();
+        Check(!store.Current.AutoStart, "旧配置应默认关闭随系统自动运行");
+        store.Save(store.Current with { Capture = new CaptureOptions { Enabled = false } });
+        using var weather = new WeatherService(settingsPath);
+        using var capture = new CaptureTools(store, () => { });
+        var calendar = new CalendarService(store);
+        int saved = 0;
+
+        try {
+            using var key = Registry.CurrentUser.CreateSubKey(registryPath);
+            key.SetValue(otherValue, "保留");
+            Check(!Apply(enabled: true, lockSettings: true) && key.GetValue(LoginStartup.ValueName) is null && !ReadBack(),
+                "配置保存失败后未撤销新增的启动项");
+            Check(Apply(enabled: true) && ReadBack() &&
+                Equals(key.GetValue(LoginStartup.ValueName), $"\"{executable}\" {LoginStartup.Argument}"),
+                "启用后未读回带引号的启动命令和配置");
+            Check(Apply(enabled: false) && !ReadBack() && key.GetValue(LoginStartup.ValueName) is null,
+                "关闭后未移除 YXRL 启动项或未保存配置");
+            Check(Equals(key.GetValue(otherValue), "保留"), "修改了其他注册表值");
+        } finally {
+            Registry.CurrentUser.DeleteSubKey(registryPath, throwOnMissingSubKey: false);
+        }
+
+        bool ReadBack()
+        {
+            var reopened = new SettingsStore(settingsPath);
+            reopened.Load();
+            Check(reopened.ReadError is null && !reopened.CloseOnOutsideClick, "启动设置保存覆盖了原有软件配置");
+            return reopened.Current.AutoStart;
+        }
+
+        bool Apply(bool enabled, bool lockSettings = false)
+        {
+            var settings = new SettingsWindow(store, calendar, weather, capture, () => saved++, () => { }, () => { }) {
+                Left = -20000, Top = -20000, Width = 360, Height = 320, ShowActivated = false
+            };
+            try {
+                settings.Page.LoadDraft(SettingsSection.General);
+                settings.Show();
+                Pump(40);
+                var toggle = (CheckBox)settings.Page.FindName("AutoStartBox");
+                var button = (Button)settings.Page.FindName("ApplyButton");
+                Check(toggle.IsVisible && toggle.IsChecked == !enabled && button.IsEnabled,
+                    "软件设置未显示当前的启动开关或应用按钮不可用");
+                toggle.IsChecked = enabled;
+                using var locked = lockSettings ? File.Open(store.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read) : null;
+                int before = saved;
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (lockSettings) {
+                    var error = (TextBlock)settings.Page.FindName("ErrorLine");
+                    Check(settings.IsVisible && error.IsVisible, "启动项保存失败时应保留设置并显示错误");
+                }
+                return saved == before + 1;
+            } finally {
+                if (settings.IsVisible) settings.Close();
+            }
+        }
+
+        Console.WriteLine("通过：软件设置登录启动开关、当前用户注册表读回、关闭清理与配置保存失败回滚（隔离项）。");
     }
 
     private static void VerifyRecoveryWindow(string directory)

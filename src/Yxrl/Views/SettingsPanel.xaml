@@ -89,6 +89,7 @@
         <ListBoxItem AutomationProperties.Name="翻译"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE8C1;"/><TextBlock Text="翻译"/></StackPanel></ListBoxItem>
         <ListBoxItem AutomationProperties.Name="快捷键"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE765;"/><TextBlock Text="快捷键"/></StackPanel></ListBoxItem>
         <ListBoxItem AutomationProperties.Name="健康休息"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE95D;"/><TextBlock Text="健康休息"/></StackPanel></ListBoxItem>
+        <ListBoxItem AutomationProperties.Name="软件设置"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE713;"/><TextBlock Text="软件设置"/></StackPanel></ListBoxItem>
         <ListBoxItem AutomationProperties.Name="关于"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource NavGlyph}" Text="&#xE946;"/><TextBlock Text="关于"/></StackPanel></ListBoxItem>
       </ListBox>
     </Border>
@@ -238,6 +239,20 @@
           <local:TranslationSettingsPage x:Name="TranslationPage" Visibility="Collapsed"/>
           <local:ShortcutSettingsPage x:Name="ShortcutPage" Visibility="Collapsed"/>
           <local:BreakSettingsPage x:Name="BreakPage" Visibility="Collapsed"/>
+          <StackPanel x:Name="GeneralPage" Visibility="Collapsed">
+            <Border Style="{StaticResource GroupCard}">
+              <DockPanel>
+                <CheckBox x:Name="AutoStartBox" DockPanel.Dock="Right" Style="{StaticResource Switch}" Margin="10,0,0,0"
+                          AutomationProperties.Name="随系统自动运行" AutomationProperties.AutomationId="AutoStart"
+                          Checked="DraftChanged" Unchecked="DraftChanged"/>
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock Text="随系统自动运行" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                  <TextBlock Text="登录此 Windows 账户后自动启动 YXRL。" Style="{StaticResource Subtle}"
+                             FontSize="12" Margin="0,2,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+              </DockPanel>
+            </Border>
+          </StackPanel>
           <StackPanel x:Name="AboutPage" Visibility="Collapsed">
             <Border Style="{StaticResource GroupCard}">
               <StackPanel>
