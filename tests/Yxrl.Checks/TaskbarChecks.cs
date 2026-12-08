@@ -39,8 +39,82 @@ internal static class TaskbarChecks
         var updated = anchor with { Bounds = clock with { Left = 2925 } };
         var measured = new Discovery([updated],[],[],OtherClock:false,Retracted:false);
         Equal(updated,measured.MergeWith([anchor],[]).Single());
+        VerifyPlacementFallback(clock);
         VerifyClockDisplay(anchor);
-        Console.WriteLine("通过：任务栏收放保留原位、动画裁剪、DPI/布局失效和释放占位。");
+        Console.WriteLine("通过：任务栏收放保留原位、动画裁剪、DPI/布局失效、Z序回退和释放占位。");
+    }
+
+    private static void VerifyPlacementFallback(PixelRect bounds)
+    {
+        const nint handle = 100, taskbar = 200, blocked = 300, accessible = 400;
+        var calls = new List<(nint After, uint Flags)>();
+
+        // 1. Taskbar at top of topmost vs non-topmost band.
+        Equal<string?>(null, ClockOverlay.TryPlaceOverTaskbar(
+            handle, taskbar, bounds, moved: true,
+            _ => 0, _ => true,
+            (_, after, _, flags) => { calls.Add((after, flags)); return true; }, () => 0));
+        Equal(Native.Topmost, calls[^1].After);
+
+        calls.Clear();
+        Equal<string?>(null, ClockOverlay.TryPlaceOverTaskbar(
+            handle, taskbar, bounds, moved: true,
+            _ => 0, _ => false,
+            (_, after, _, flags) => { calls.Add((after, flags)); return true; }, () => 0));
+        Equal((nint)0, calls[^1].After);
+
+        // 2. Directly-above window rejects SetWindowPos (e.g. elevated/protected window); walks to accessible sibling.
+        calls.Clear();
+        Equal<string?>(null, ClockOverlay.TryPlaceOverTaskbar(
+            handle, taskbar, bounds, moved: true,
+            w => w == taskbar ? blocked : w == blocked ? accessible : 0,
+            _ => true,
+            (_, after, _, flags) => { calls.Add((after, flags)); return after != blocked; },
+            () => 5));
+        Equal(2, calls.Count);
+        Equal(blocked, calls[0].After);
+        Equal(accessible, calls[1].After);
+
+        // 3. Subsequent tick when handle already sits immediately above blocked window: skips redundant move/Z-order.
+        calls.Clear();
+        Equal<string?>(null, ClockOverlay.TryPlaceOverTaskbar(
+            handle, taskbar, bounds, moved: false,
+            w => w == taskbar ? blocked : w == blocked ? handle : 0,
+            _ => true,
+            (_, after, _, flags) => { calls.Add((after, flags)); return after != blocked; },
+            () => 5));
+        Equal(1, calls.Count);
+        Equal(blocked, calls[0].After);
+
+        // 4. Subsequent tick with bounds change when handle already sits above blocked: updates bounds with NoZOrder.
+        calls.Clear();
+        Equal<string?>(null, ClockOverlay.TryPlaceOverTaskbar(
+            handle, taskbar, bounds, moved: true,
+            w => w == taskbar ? blocked : w == blocked ? handle : 0,
+            _ => true,
+            (_, after, _, flags) => { calls.Add((after, flags)); return after != blocked; },
+            () => 5));
+        Equal(2, calls.Count);
+        Equal(true, (calls[1].Flags & Native.NoZOrder) != 0);
+
+        // 5. All windows above taskbar reject SetWindowPos: falls back to Native.Topmost when taskbar is topmost.
+        calls.Clear();
+        Equal<string?>(null, ClockOverlay.TryPlaceOverTaskbar(
+            handle, taskbar, bounds, moved: true,
+            w => w == taskbar ? blocked : 0,
+            _ => true,
+            (_, after, _, flags) => { calls.Add((after, flags)); return after == Native.Topmost; },
+            () => 5));
+        Equal(Native.Topmost, calls[^1].After);
+
+        // 6. All attempts fail: returns readable Win32 error instead of failing silently.
+        var error = ClockOverlay.TryPlaceOverTaskbar(
+            handle, taskbar, bounds, moved: true,
+            w => w == taskbar ? blocked : 0,
+            _ => true,
+            (_, _, _, _) => false,
+            () => 5);
+        Equal(true, error is not null && error.Contains("无法在任务栏原位置显示时钟", StringComparison.Ordinal));
     }
 
     private static void VerifyClockDisplay(ClockAnchor anchor)

@@ -26,7 +26,7 @@ public partial class App : Application
     private nint[] lastMissing=[];
     private nint lastBar;
     private ClockMouse? mouse;
-    private string? inputError;
+    private string? inputError, placementError;
     private DispatcherTimer? timer;
     private SettingsStore store=null!;
     private CalendarService calendar=null!;
@@ -215,8 +215,8 @@ public partial class App : Application
             if(stopping) return;
             detected=result.MergeWith(previous,lastMissing); otherClock=result.OtherClock;
             lastMissing=result.Missing;
-            // A visible taskbar may momentarily lack its XAML clock during a reveal.
-            if (detected.Any(anchor => lastMissing.Contains(anchor.Taskbar)))
+            // A visible or animating taskbar may momentarily lack its XAML clock during a reveal.
+            if (result.Missing.Length > 0 || result.Animating || detected.Any(anchor => lastMissing.Contains(anchor.Taskbar)))
                 nextScan = DateTime.UtcNow.AddMilliseconds(250);
             foreach(var id in overlays.Keys.Except(detected.Select(a=>a.Taskbar)).ToArray()) {
                 overlays[id].Close(); overlays.Remove(id);
@@ -236,7 +236,7 @@ public partial class App : Application
     {
         if (settingsWindow is null) return;
         settingsWindow.Page.Status = !store.Current.Clock.Enabled ? "原位时钟已关闭。再次运行 Yxrl.exe 可打开设置。" :
-            inputError ?? (detected.Length>0 ? "已连接任务栏原时钟。左键打开月历，再点收起。" :
+            inputError ?? placementError ?? (detected.Length>0 ? "已连接任务栏原时钟。左键打开月历，再点收起。" :
             otherClock ? "优效日历正在使用原时间位置。正常退出优效后，这里会自动接入。" :
             "正在等待 Windows 任务栏显示原时钟。检测到后会自动接入。");
     }
@@ -311,6 +311,7 @@ public partial class App : Application
     {
         var clickable = new List<ClockAnchor>();
         ClockText? text = null;
+        string? nextPlacementError = null;
         foreach(var a in detected) {
             overlays.TryGetValue(a.Taskbar,out var view);
             if (mouse is null || !store.Current.Clock.Enabled || !Native.IsWindowVisible(a.Taskbar) || !Native.GetWindowRect(a.Taskbar,out var bar) ||
@@ -326,12 +327,17 @@ public partial class App : Application
                 view.Draw(a,text);
             }
             if (!view.Place(a.Taskbar,placement)) {
+                nextPlacementError ??= view.PlacementError;
                 view.Hide();
                 continue;
             }
             if (bar == a.Bar) clickable.Add(a);
         }
         mouse?.Update(clickable.ToArray());
+        if (placementError != nextPlacementError) {
+            placementError = nextPlacementError;
+            UpdateStatus();
+        }
     }
     protected override void OnExit(ExitEventArgs e)
     {

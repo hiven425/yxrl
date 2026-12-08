@@ -48,7 +48,7 @@ internal static class Native
     [DllImport("user32")] internal static extern nint MonitorFromWindow(nint hwnd, uint flags);
     [DllImport("user32", CharSet=CharSet.Unicode)] internal static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
     [DllImport("user32")] internal static extern uint GetDpiForWindow(nint hwnd);
-    [DllImport("user32")] internal static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32", SetLastError = true)] internal static extern bool SetWindowPos(nint hwnd, nint after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32")] private static extern int SetWindowRgn(nint hwnd, nint region, bool redraw);
     [DllImport("user32", EntryPoint="GetWindowLongPtrW")] internal static extern nint GetStyle(nint hwnd, int index);
     [DllImport("user32", EntryPoint="SetWindowLongPtrW")] internal static extern nint SetStyle(nint hwnd, int index, nint value);

@@ -27,7 +27,7 @@ internal readonly record struct ClockPlacement(PixelRect Bounds, PixelRect Visib
 {
     public PixelRect? Clip => Bounds == Visible ? null : Visible.Offset(-Bounds.Left,-Bounds.Top);
 }
-internal sealed record Discovery(ClockAnchor[] Clocks, nint[] Deferred, nint[] Missing, bool OtherClock, bool Retracted)
+internal sealed record Discovery(ClockAnchor[] Clocks, nint[] Deferred, nint[] Missing, bool OtherClock, bool Retracted, bool Animating = false)
 {
     public ClockAnchor[] MergeWith(ClockAnchor[] previous, nint[] lastMissing) =>
         Clocks.Concat(previous.Where(anchor => Deferred.Contains(anchor.Taskbar) ||
@@ -51,7 +51,7 @@ internal static class ClockLocator
         var clocks = new List<ClockAnchor>();
         var deferred = new List<nint>();
         var missing = new List<nint>();
-        bool other = false, retracted = false;
+        bool other = false, retracted = false, animating = false;
         foreach (var hwnd in bars)
         {
             if (!Native.GetWindowRect(hwnd,out var bar)) continue;
@@ -59,9 +59,11 @@ internal static class ClockLocator
             var earlier = previous?.FirstOrDefault(anchor => anchor.Taskbar == hwnd && anchor.CanFollow(bar));
             var screen = earlier?.Monitor ?? monitor.Monitor;
             var visible = bar.Intersect(screen);
-            bool sliding = bar.Width >= bar.Height ? visible.Height < bar.Height-2 : visible.Width < bar.Width-2;
-            if (!Native.IsWindowVisible(hwnd) || IsRetracted(bar,screen) || sliding) {
+            bool hidden = !Native.IsWindowVisible(hwnd) || IsRetracted(bar,screen);
+            bool sliding = !hidden && (bar.Width >= bar.Height ? visible.Height < bar.Height-2 : visible.Width < bar.Width-2);
+            if (hidden || sliding) {
                 retracted = true;
+                animating |= sliding;
                 deferred.Add(hwnd);
                 continue;
             }
@@ -122,6 +124,7 @@ internal static class ClockLocator
                 // recording its offset, even if UI Automation already returns a button.
                 if (bounds.Intersect(monitor.Monitor) != bounds) {
                     retracted = true;
+                    animating = true;
                     deferred.Add(hwnd);
                     continue;
                 }
@@ -132,7 +135,7 @@ internal static class ClockLocator
             catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or UnauthorizedAccessException or ArgumentException)
             { deferred.Add(hwnd); }
         }
-        return new(clocks.ToArray(),deferred.ToArray(),missing.ToArray(),other,retracted);
+        return new(clocks.ToArray(),deferred.ToArray(),missing.ToArray(),other,retracted,animating);
     }
     private static PropertyCondition Property(AutomationProperty key, string value) => new(key,value);
 }

@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Automation;
@@ -45,28 +47,78 @@ internal sealed class ClockOverlay : Window
         Typography.SetNumeralAlignment(line,FontNumeralAlignment.Tabular);
         return line;
     }
+    internal string? PlacementError { get; private set; }
+
     public bool Place(nint taskbar, ClockPlacement placement)
     {
         var bounds = placement.Bounds;
         if (clip != placement.Clip) {
-            if (!Native.ClipWindow(handle,placement.Clip)) return false;
+            if (!Native.ClipWindow(handle,placement.Clip)) {
+                PlacementError = "无法裁剪任务栏时钟显示区域。";
+                return false;
+            }
             clip = placement.Clip;
         }
-        var above = Native.WindowAbove(taskbar);
         bool moved = placed != bounds;
-        if (moved || above != handle) {
-            uint flags = Native.NoActivate | Native.NoOwnerZOrder;
-            if (!moved) flags |= Native.NoMove | Native.NoSize;
-            if (above == handle) flags |= Native.NoZOrder;
-            // Sit immediately over Explorer. Other windows that cover the taskbar
-            // must cover its clock as well, including system menus and full-screen apps.
-            var after = above == 0 && Native.IsTopmost(taskbar) ? Native.Topmost : above;
-            if (!Native.SetWindowPos(handle,after,bounds.Left,bounds.Top,bounds.Width,bounds.Height,flags)) return false;
-            placed = bounds;
-        }
+        var error = TryPlaceOverTaskbar(handle, taskbar, bounds, moved,
+            Native.WindowAbove, Native.IsTopmost,
+            static (hwnd, after, rect, flags) => Native.SetWindowPos(hwnd, after, rect.Left, rect.Top, rect.Width, rect.Height, flags),
+            Marshal.GetLastWin32Error);
+        PlacementError = error;
+        if (error is not null) return false;
+        placed = bounds;
         if (!IsVisible) Show();
         return true;
     }
+
+    internal static string? TryPlaceOverTaskbar(
+        nint handle, nint taskbar, PixelRect bounds, bool moved,
+        Func<nint, nint> windowAbove,
+        Func<nint, bool> isTopmost,
+        Func<nint, nint, PixelRect, uint, bool> setPos,
+        Func<int> lastError)
+    {
+        var above = windowAbove(taskbar);
+        if (!moved && above == handle) return null;
+
+        uint flags = Native.NoActivate | Native.NoOwnerZOrder;
+        if (!moved) flags |= Native.NoMove | Native.NoSize;
+
+        if (above == handle)
+            return setPos(handle, 0, bounds, flags | Native.NoZOrder) ? null : FormatPlacementError(lastError());
+
+        if (above == 0) {
+            var target = isTopmost(taskbar) ? Native.Topmost : 0;
+            return setPos(handle, target, bounds, flags) ? null : FormatPlacementError(lastError());
+        }
+
+        if (setPos(handle, above, bounds, flags)) return null;
+        int error = lastError();
+
+        // Walk past windows that reject SetWindowPos (e.g. elevated or protected windows)
+        // so the clock stays as close above the taskbar as Windows allows.
+        nint cursor = above;
+        var seen = new HashSet<nint> { taskbar, above };
+        for (int step = 0; step < 32; step++) {
+            cursor = windowAbove(cursor);
+            if (cursor == 0 || !seen.Add(cursor)) break;
+            if (cursor == handle) {
+                if (!moved || setPos(handle, 0, bounds, flags | Native.NoZOrder)) return null;
+                error = lastError();
+                break;
+            }
+            if (setPos(handle, cursor, bounds, flags)) return null;
+            error = lastError();
+        }
+
+        nint fallback = isTopmost(taskbar) ? Native.Topmost : 0;
+        if (setPos(handle, fallback, bounds, flags)) return null;
+        int fallbackError = lastError();
+        return FormatPlacementError(fallbackError != 0 ? fallbackError : error);
+    }
+
+    private static string FormatPlacementError(int error) =>
+        error == 0 ? "无法在任务栏原位置显示时钟。" : $"无法在任务栏原位置显示时钟（{new Win32Exception(error).Message}）。";
     public void Colorize(Color color)
     {
         Background = new SolidColorBrush(color);
