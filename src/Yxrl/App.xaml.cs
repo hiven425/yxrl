@@ -27,6 +27,7 @@ public partial class App : Application
     private nint lastBar;
     private ClockMouse? mouse;
     private string? inputError, placementError;
+    private LifetimeLog? lifetime;
     private DispatcherTimer? timer;
     private SettingsStore store=null!;
     private CalendarService calendar=null!;
@@ -58,9 +59,16 @@ public partial class App : Application
             }
             Shutdown(); return;
         }
+        var directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yxrl");
+        lifetime = new LifetimeLog(directory);
+        DispatcherUnhandledException += (_, args) => lifetime.Failure("WPF", args.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => {
+            if (args.ExceptionObject is Exception error) lifetime.Failure("CLR", error);
+        };
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => lifetime.ProcessExit();
+        lifetime.Start(launchedAtSignIn);
         wantSettings = e.Args.Contains("--settings", StringComparer.OrdinalIgnoreCase);
         Theme.Apply();
-        var directory=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yxrl");
         store=new(directory, new LoginStartup(LoginStartup.RunKey, Environment.ProcessPath)); store.Load();
         breakScheduler = new(store.Current.Breaks);
         holidays = new HolidaySync(directory);
@@ -122,6 +130,7 @@ public partial class App : Application
 
     private void ExitCalendar()
     {
+        lifetime?.RequestExit("用户点击退出日历");
         capture.PreserveRecordings();
         stopping = true;
         Shutdown();
@@ -130,7 +139,9 @@ public partial class App : Application
     protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
     {
         base.OnSessionEnding(e);
-        if (!e.Cancel) capture?.PreserveRecordings();
+        if (e.Cancel) return;
+        lifetime?.RequestExit(e.ReasonSessionEnding == ReasonSessionEnding.Logoff ? "Windows 注销" : "Windows 关机或重启");
+        capture?.PreserveRecordings();
     }
     private void ApplySettings()
     {
@@ -182,6 +193,7 @@ public partial class App : Application
         var second=now.Ticks/TimeSpan.TicksPerSecond;
         if(lastRenderSecond!=second) {
             lastRenderSecond=second;
+            lifetime?.Heartbeat();
             if(overlays.Values.Any(x=>x.IsVisible)) {
                 var text=ClockFormatter.Render(now,store.Current,calendar,weather.Read(store.Current.City));
                 foreach(var a in detected) {
@@ -352,6 +364,7 @@ public partial class App : Application
             listener?.Unregister(null); mouse?.Dispose(); weatherRequest?.Cancel(); weather?.Dispose();
             if(panel is not null) panel.Finish();
             foreach(var view in overlays.Values.ToArray()) view.Close();
+            lifetime?.Complete(e.ApplicationExitCode);
             instance?.ReleaseMutex();
         }
         openSignal?.Dispose(); instance?.Dispose();

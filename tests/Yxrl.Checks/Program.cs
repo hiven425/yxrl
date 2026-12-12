@@ -28,6 +28,7 @@ Console.WriteLine("通过：月历指针离开 5 秒边界与重新进入后计�
 var directory = Directory.CreateTempSubdirectory("yxrl-check-");
 try
 {
+    CheckLifetimeLog(directory.FullName);
     if (args.Contains("--holidays-live")) {
         await HolidayChecks.VerifyLive(directory.FullName);
         return;
@@ -102,3 +103,32 @@ try
     Console.WriteLine("通过：离线历法、节日与休班、ISO 周边界、九种双行样式与示例切换、范围与配置读回。");
 }
 finally { directory.Delete(true); }
+
+static void CheckLifetimeLog(string directory)
+{
+    var first = new LifetimeLog(directory);
+    first.Start(atSignIn: true);
+    first.RequestExit("用户点击退出日历");
+    first.Complete(0);
+    first.ProcessExit();
+    var second = new LifetimeLog(directory);
+    second.Start(atSignIn: false);
+    var file = Directory.GetFiles(Path.Combine(directory, "logs"), "lifetime-*.log").Single();
+    var text = File.ReadAllText(file);
+    Equal(true, text.Contains("登录启动") && text.Contains("原因=用户点击退出日历 退出码=0"));
+    Equal(false, text.Contains("缺少退出记录") || text.Contains("未完成应用清理"));
+
+    try { throw new InvalidOperationException("private-example"); }
+    catch (InvalidOperationException ex) { second.Failure("CLR", ex); }
+    var third = new LifetimeLog(directory);
+    third.Start(atSignIn: false);
+    text = File.ReadAllText(file);
+    Equal(true, text.Contains("上次运行缺少退出记录") && text.Contains("System.InvalidOperationException"));
+    Equal(false, text.Contains("private-example"));
+    third.Complete(0);
+
+    var blocked = new LifetimeLog(file);
+    blocked.Start(atSignIn: false);
+    blocked.Complete(0);
+    Console.WriteLine("通过：运行日志区分正常退出与缺失退出记录、异常信息脱敏及日志目录不可写。");
+}
