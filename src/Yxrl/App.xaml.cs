@@ -19,11 +19,11 @@ public partial class App : Application
     private bool owner, stopping, firstScan=true, awaitingVisible=true, scanning, otherClock, wantSettings;
     private int pendingSettingsSection;
     private DateTime nextScan, nextWeather;
-    private PixelRect lastPrimary;
+    private (nint Handle, PixelRect Bounds, uint Dpi) lastPrimary;
     private long lastRenderSecond=-1;
     private readonly Dictionary<nint, ClockOverlay> overlays=[];
-    private ClockAnchor[] detected=[];
-    private nint[] lastMissing=[];
+    private readonly ClockTracker clockTracker = new();
+    private ClockAnchor[] detected => clockTracker.Clocks;
     private nint lastBar;
     private ClockMouse? mouse;
     private string? inputError, placementError;
@@ -184,7 +184,10 @@ public partial class App : Application
     {
         if(stopping) return;
         var now=DateTime.Now; var utc=DateTime.UtcNow;
-        if(Native.GetWindowRect(Native.FindWindow("Shell_TrayWnd",null),out var primary) && primary!=lastPrimary) {
+        var taskbar = Native.FindWindow("Shell_TrayWnd",null);
+        Native.GetWindowRect(taskbar,out var bounds);
+        var primary = (taskbar,bounds,Native.GetDpiForWindow(taskbar));
+        if(primary != lastPrimary) {
             lastPrimary=primary; nextScan=DateTime.MinValue;
         }
         if(!scanning && utc>=nextScan) Scan();
@@ -220,16 +223,15 @@ public partial class App : Application
     }
     private async void Scan()
     {
-        scanning=true; nextScan=DateTime.UtcNow.AddSeconds(2);
+        scanning=true; nextScan=DateTime.MaxValue;
         try {
             var previous=detected;
             var result=await Task.Run(()=>ClockLocator.Find(previous));
             if(stopping) return;
-            detected=result.MergeWith(previous,lastMissing); otherClock=result.OtherClock;
-            lastMissing=result.Missing;
-            // A visible or animating taskbar may momentarily lack its XAML clock during a reveal.
-            if (result.Missing.Length > 0 || result.Animating || detected.Any(anchor => lastMissing.Contains(anchor.Taskbar)))
-                nextScan = DateTime.UtcNow.AddMilliseconds(250);
+            clockTracker.Apply(result,lifetime!.Clock);
+            otherClock=result.OtherClock;
+            // A taskbar change during the background scan already requested a fresh measurement.
+            if (nextScan != DateTime.MinValue) nextScan = DateTime.UtcNow + clockTracker.Delay;
             foreach(var id in overlays.Keys.Except(detected.Select(a=>a.Taskbar)).ToArray()) {
                 overlays[id].Close(); overlays.Remove(id);
             }
@@ -348,6 +350,8 @@ public partial class App : Application
         mouse?.Update(clickable.ToArray());
         if (placementError != nextPlacementError) {
             placementError = nextPlacementError;
+            if (placementError is not null) lifetime?.Clock("时钟显示失败",placementError);
+            else if (clickable.Count > 0) lifetime?.Clock("时钟显示恢复","");
             UpdateStatus();
         }
     }

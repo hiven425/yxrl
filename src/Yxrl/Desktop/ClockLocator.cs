@@ -27,11 +27,10 @@ internal readonly record struct ClockPlacement(PixelRect Bounds, PixelRect Visib
 {
     public PixelRect? Clip => Bounds == Visible ? null : Visible.Offset(-Bounds.Left,-Bounds.Top);
 }
-internal sealed record Discovery(ClockAnchor[] Clocks, nint[] Deferred, nint[] Missing, bool OtherClock, bool Retracted, bool Animating = false)
+internal sealed record Discovery(ClockAnchor[] Clocks, nint[] Deferred, Dictionary<nint,string> Failures,
+    nint[] Occupied, bool Retracted, bool Animating = false)
 {
-    public ClockAnchor[] MergeWith(ClockAnchor[] previous, nint[] lastMissing) =>
-        Clocks.Concat(previous.Where(anchor => Deferred.Contains(anchor.Taskbar) ||
-            (Missing.Contains(anchor.Taskbar) && !lastMissing.Contains(anchor.Taskbar)))).ToArray();
+    public bool OtherClock => Occupied.Length > 0;
 }
 internal static class ClockLocator
 {
@@ -50,13 +49,18 @@ internal static class ClockLocator
         },0);
         var clocks = new List<ClockAnchor>();
         var deferred = new List<nint>();
-        var missing = new List<nint>();
-        bool other = false, retracted = false, animating = false;
+        var failures = new Dictionary<nint,string>();
+        var occupied = new List<nint>();
+        bool retracted = false, animating = false;
         foreach (var hwnd in bars)
         {
-            if (!Native.GetWindowRect(hwnd,out var bar)) continue;
+            if (!Native.GetWindowRect(hwnd,out var bar)) {
+                failures[hwnd] = "无法读取任务栏位置";
+                continue;
+            }
             var monitor = Native.MonitorOf(hwnd);
-            var earlier = previous?.FirstOrDefault(anchor => anchor.Taskbar == hwnd && anchor.CanFollow(bar));
+            var dpi = Native.GetDpiForWindow(hwnd);
+            var earlier = previous?.FirstOrDefault(anchor => anchor.Taskbar == hwnd && anchor.Dpi == dpi && anchor.CanFollow(bar));
             var screen = earlier?.Monitor ?? monitor.Monitor;
             var visible = bar.Intersect(screen);
             bool hidden = !Native.IsWindowVisible(hwnd) || IsRetracted(bar,screen);
@@ -77,65 +81,102 @@ internal static class ClockLocator
                     Property(AutomationElement.AutomationIdProperty,"SystemTray.DateTimeIcon"),
                     Property(AutomationElement.ClassNameProperty,"SystemTray.DateTimeIcon"),
                     Property(AutomationElement.ClassNameProperty,"SystemTray.OmniButton"),
+                    Property(AutomationElement.AutomationIdProperty,"SystemTrayIcon"),
+                    new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Button),
                     Property(AutomationElement.AutomationIdProperty,"DateTimeButton"),
                     Property(AutomationElement.AutomationIdProperty,"TimeInnerTextBlock"),
                     Property(AutomationElement.AutomationIdProperty,"DateInnerTextBlock"));
-                var nodes = root.FindAll(TreeScope.Descendants,condition).Cast<AutomationElement>().ToList();
-                if (nodes.Any(n => n.Current.ClassName == "YXCalendar.Win11.TouchClock" && !n.Current.BoundingRectangle.IsEmpty))
-                { other = true; continue; }
-                var button = nodes.FirstOrDefault(n => n.Current.ClassName is "TrayClockWClass" or "SystemTray.DateTimeIcon" ||
-                    n.Current.AutomationId is "SystemTray.DateTimeIcon" or "DateTimeButton");
+                // Fetch identifiers in one UIA call instead of querying every taskbar button across processes.
+                var cache = new CacheRequest();
+                cache.Add(AutomationElement.ClassNameProperty);
+                cache.Add(AutomationElement.AutomationIdProperty);
+                List<AutomationElement> nodes;
+                using (cache.Activate())
+                    nodes = root.FindAll(TreeScope.Descendants,condition).Cast<AutomationElement>().ToList();
+                if (nodes.Any(n => n.Cached.ClassName == "YXCalendar.Win11.TouchClock" && !n.Current.BoundingRectangle.IsEmpty))
+                { occupied.Add(hwnd); continue; }
+                var button = nodes.FirstOrDefault(n => n.Cached.ClassName is "TrayClockWClass" or "SystemTray.DateTimeIcon" ||
+                    n.Cached.AutomationId is "SystemTray.DateTimeIcon" or "DateTimeButton");
                 var rect = button?.Current.BoundingRectangle ?? System.Windows.Rect.Empty;
                 if (rect.IsEmpty) {
                     // 25H2 exposes the same OmniButton class on multiple system controls.
                     // Its time/date text exists only in the raw tree and identifies the clock without locale matching.
-                    foreach (var candidate in nodes.Where(n => n.Current.ClassName == "SystemTray.OmniButton")) {
-                        var walker = TreeWalker.RawViewWalker;
-                        var textBounds = System.Windows.Rect.Empty;
-                        bool hasTime = false, hasDate = false, ownsOther = false;
-                        for (var child = walker.GetFirstChild(candidate); child is not null; child = walker.GetNextSibling(child)) {
-                            var item = child.Current;
-                            if (item.BoundingRectangle.IsEmpty || item.IsOffscreen) continue;
-                            if (item.AutomationId is "TimeInnerTextBlock" or "DateInnerTextBlock") {
-                                hasTime |= item.AutomationId == "TimeInnerTextBlock";
-                                hasDate |= item.AutomationId == "DateInnerTextBlock";
-                                textBounds.Union(item.BoundingRectangle);
-                            } else ownsOther = true;
-                        }
-                        if (!hasTime && !hasDate) continue;
-                        rect = ownsOther ? textBounds : candidate.Current.BoundingRectangle;
-                        break;
+                    foreach (var candidate in nodes.Where(n => IsOmniButton(n.Cached.ClassName))) {
+                        if (candidate.Current.IsOffscreen) continue;
+                        rect = ClockBounds(candidate.Current.BoundingRectangle, RawParts(candidate, 3));
+                        if (!rect.IsEmpty) break;
                     }
                 }
                 if (rect.IsEmpty) {
-                    foreach (var n in nodes.Where(n => n.Current.AutomationId is "TimeInnerTextBlock" or "DateInnerTextBlock"))
+                    foreach (var n in nodes.Where(n => IsClockText(n.Cached.AutomationId) && !n.Current.IsOffscreen))
                         rect.Union(n.Current.BoundingRectangle);
                 }
-                if (!Native.GetWindowRect(hwnd,out var measuredBar) || measuredBar != bar) {
+                if (!Native.GetWindowRect(hwnd,out var measuredBar) || measuredBar != bar || Native.GetDpiForWindow(hwnd) != dpi) {
                     // The native clock can move while the accessibility tree is being read.
                     deferred.Add(hwnd);
+                    animating = true;
                     continue;
                 }
-                if (rect.IsEmpty) { missing.Add(hwnd); continue; }
-                var dpi = Native.GetDpiForWindow(hwnd);
+                if (rect.IsEmpty) { failures[hwnd] = "未找到原生时间或日期控件"; continue; }
                 var bounds = new PixelRect((int)Math.Floor(rect.Left),(int)Math.Floor(rect.Top),
                     (int)Math.Ceiling(rect.Right),(int)Math.Ceiling(rect.Bottom)).Intersect(bar);
                 // During a first reveal wait for the complete clock rectangle before
                 // recording its offset, even if UI Automation already returns a button.
+                if (!ValidSize(bounds,dpi)) {
+                    failures[hwnd] = "时钟尺寸异常";
+                    continue;
+                }
                 if (bounds.Intersect(monitor.Monitor) != bounds) {
                     retracted = true;
                     animating = true;
                     deferred.Add(hwnd);
                     continue;
                 }
-                var scale = dpi / 96.0;
-                if (bounds.Width < 24 * scale || bounds.Height < 14 * scale || bounds.Width > 320 * scale) continue;
                 clocks.Add(new(hwnd,bounds,bar,monitor.Work,dpi,monitor.Monitor));
             }
             catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or UnauthorizedAccessException or ArgumentException)
-            { deferred.Add(hwnd); }
+            { failures[hwnd] = $"读取时钟失败 {ex.GetType().Name} 0x{ex.HResult:X8}"; }
         }
-        return new(clocks.ToArray(),deferred.ToArray(),missing.ToArray(),other,retracted,animating);
+        return new(clocks.ToArray(),deferred.ToArray(),failures,occupied.ToArray(),retracted,animating);
+    }
+    internal static bool ValidSize(PixelRect bounds, uint dpi)
+    {
+        var scale = dpi / 96.0;
+        return dpi > 0 && bounds.Width >= 24 * scale && bounds.Height >= 14 * scale && bounds.Width <= 320 * scale;
+    }
+    internal static bool IsOmniButton(string name) => name.StartsWith("SystemTray.OmniButton",StringComparison.Ordinal);
+    private static bool IsClockText(string id) => id is "TimeInnerTextBlock" or "DateInnerTextBlock";
+
+    // Follow XAML layout containers, but never treat an unrelated visible leaf as part of the clock.
+    private static IEnumerable<(string Id, System.Windows.Rect Bounds)> RawParts(AutomationElement parent, int depth)
+    {
+        var walker = TreeWalker.RawViewWalker;
+        for (var child = walker.GetFirstChild(parent); child is not null; child = walker.GetNextSibling(child)) {
+            var item = child.Current;
+            if (item.IsOffscreen) continue;
+            var id = item.AutomationId;
+            bool hasParts = false;
+            if (depth > 1 && !IsClockText(id)) {
+                foreach (var part in RawParts(child,depth-1)) {
+                    hasParts = true;
+                    yield return part;
+                }
+            }
+            if (!hasParts && !item.BoundingRectangle.IsEmpty) yield return (id,item.BoundingRectangle);
+        }
+    }
+
+    internal static System.Windows.Rect ClockBounds(System.Windows.Rect button,
+        IEnumerable<(string Id, System.Windows.Rect Bounds)> parts)
+    {
+        var text = System.Windows.Rect.Empty;
+        bool shared = false;
+        foreach (var (id,bounds) in parts) {
+            if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0) continue;
+            if (IsClockText(id)) text.Union(bounds);
+            else shared = true;
+        }
+        return text.IsEmpty || shared || button.IsEmpty ? text : button;
     }
     private static PropertyCondition Property(AutomationProperty key, string value) => new(key,value);
 }

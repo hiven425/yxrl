@@ -53,6 +53,8 @@ internal sealed class LifetimeLog
 
     internal void Complete(int exitCode) => Write(ExitCompleted, $"原因={reason} 退出码={exitCode}");
 
+    internal void Clock(string kind, string detail) => Write(kind, detail);
+
     internal void ProcessExit() => Write("进程结束时未完成应用清理", $"退出码={Environment.ExitCode}");
 
     private void Write(string kind, string detail = "", bool checkPrevious = false)

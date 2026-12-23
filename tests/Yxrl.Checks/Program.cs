@@ -4,8 +4,13 @@ using Yxrl.Desktop;
 using Yxrl.Views;
 
 if (args.Contains("--taskbar")) {
+    // The console host has no WPF manifest. Match the published app before the first Win32 read.
+    [System.Runtime.InteropServices.DllImport("user32.dll",SetLastError=true)]
+    static extern nint SetThreadDpiAwarenessContext(nint context);
+    if (SetThreadDpiAwarenessContext(-4) == 0) throw new System.ComponentModel.Win32Exception();
     var scan = ClockLocator.Find();
-    Console.WriteLine($"原生时钟 {scan.Clocks.Length}，第三方时钟 {scan.OtherClock}，任务栏收起 {scan.Retracted}");
+    Console.WriteLine($"原生时钟 {scan.Clocks.Length}，第三方时钟 {scan.OtherClock}，任务栏收起 {scan.Retracted}，动画中 {scan.Animating}");
+    foreach (var (id,reason) in scan.Failures) Console.WriteLine($"任务栏 {id} 定位失败：{reason}");
     foreach(var a in scan.Clocks)
         Console.WriteLine($"时钟 {a.Bounds}，任务栏 {a.Bar}，DPI {a.Dpi}，命中原任务栏 {Native.OnTaskbar(a.Taskbar,a.Bounds.Center)}");
     return;

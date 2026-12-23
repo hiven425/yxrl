@@ -29,19 +29,77 @@ internal static class TaskbarChecks
         var vertical = new ClockAnchor(2,leftClock,leftBar,leftMonitor,96,leftMonitor);
         Equal(new PixelRect(20,0,48,65),vertical.PlaceAt(leftBar.Offset(-20,0),96)?.Clip);
 
-        var deferred = new Discovery([],[1],[],OtherClock:false,Retracted:true);
-        Equal(anchor,deferred.MergeWith([anchor],[]).Single());
-        var missing = new Discovery([],[],[1],OtherClock:false,Retracted:false);
-        Equal(anchor,missing.MergeWith([anchor],[]).Single());
-        Equal(0,missing.MergeWith([anchor],[1]).Length);
-        var replaced = new Discovery([],[],[],OtherClock:true,Retracted:false);
-        Equal(0,replaced.MergeWith([anchor],[]).Length);
-        var updated = anchor with { Bounds = clock with { Left = 2925 } };
-        var measured = new Discovery([updated],[],[],OtherClock:false,Retracted:false);
-        Equal(updated,measured.MergeWith([anchor],[]).Single());
+        VerifyDiscovery(anchor,vertical);
+        VerifyButton();
         VerifyPlacementFallback(clock);
         VerifyClockDisplay(anchor);
         Console.WriteLine("通过：任务栏收放保留原位、动画裁剪、DPI/布局失效、Z序回退和释放占位。");
+    }
+
+    private static void VerifyButton()
+    {
+        foreach (var suffix in new[] { "", "Left", "Right", "Center" })
+            Equal(true, ClockLocator.IsOmniButton("SystemTray.OmniButton" + suffix));
+        Equal(false, ClockLocator.IsOmniButton("SystemTray.Icon"));
+        var button = new Rect(2903,1848,109,72);
+        var time = new Rect(2910,1850,90,30);
+        var date = new Rect(2910,1880,90,30);
+        var bell = new Rect(3000,1850,12,60);
+        Equal(Rect.Empty, ClockLocator.ClockBounds(button,[("Bell",bell)]));
+        Equal(Rect.Empty, ClockLocator.ClockBounds(button,[("TimeInnerTextBlock",Rect.Empty)]));
+        Equal(button, ClockLocator.ClockBounds(button,[("TimeInnerTextBlock",time)]));
+        Equal(button, ClockLocator.ClockBounds(button,[("DateInnerTextBlock",date)]));
+        Equal(Rect.Union(time,date), ClockLocator.ClockBounds(button,
+            [("TimeInnerTextBlock",time),("Bell",bell),("DateInnerTextBlock",date)]));
+        Equal(true, ClockLocator.ValidSize(new(0,0,36,21),144));
+        Equal(false, ClockLocator.ValidSize(new(0,0,35,21),144));
+        Equal(false, ClockLocator.ValidSize(new(0,0,481,21),144));
+        Equal(false, ClockLocator.ValidSize(new(0,0,36,20),144));
+        Equal(false, ClockLocator.ValidSize(default,0));
+    }
+
+    private static void VerifyDiscovery(ClockAnchor anchor, ClockAnchor second)
+    {
+        var tracker = new ClockTracker();
+        var events = new List<string>();
+        void Apply(Discovery result) => tracker.Apply(result,(kind,detail) => events.Add(kind));
+        var measured = new Discovery([anchor],[],[],[],false);
+        Apply(measured);
+        Apply(measured);
+        Equal("时钟连接",events.Single());
+        Apply(new([],[1],[],[],true));
+        Equal(anchor,tracker.Clocks.Single());
+        Equal(TimeSpan.FromSeconds(2),tracker.Delay);
+        Apply(new([],[1],[],[],false,Animating:true));
+        Equal(TimeSpan.FromMilliseconds(250),tracker.Delay);
+        Equal(1,events.Count);
+        var missing = new Discovery([second],[],new() { [1]="时钟尺寸异常" },[],false);
+        for (int i=0; i<2; i++) {
+            Apply(missing);
+            Equal(true,tracker.Clocks.Contains(anchor));
+            Equal(TimeSpan.FromMilliseconds(250),tracker.Delay);
+        }
+        for (int i=0; i<10; i++) {
+            Apply(missing);
+            Equal(second,tracker.Clocks.Single());
+            Equal(TimeSpan.FromSeconds(2),tracker.Delay);
+        }
+        Equal(1,events.Count(e => e == "时钟定位失败"));
+        Equal(1,events.Count(e => e == "时钟断开"));
+        var updated = anchor with { Bounds = anchor.Bounds with { Left = 2925 } };
+        Apply(measured with { Clocks=[updated,second] });
+        Equal(updated,tracker.Clocks.First());
+        Equal("时钟恢复",events.Last());
+        Apply(missing);
+        Equal(TimeSpan.FromMilliseconds(250),tracker.Delay);
+        Apply(new([second],[],[],[1],false));
+        Equal(second,tracker.Clocks.Single());
+        Apply(new([],[],[],[],false));
+        Equal(0,tracker.Clocks.Length);
+        Apply(measured with { Clocks=[anchor with { Taskbar=3 }] });
+        Equal((nint)3,tracker.Clocks.Single().Taskbar);
+        Equal("时钟恢复",events.Last());
+        Console.WriteLine("通过：多屏独立重试、失败退避、状态日志去重、第三方占用与任务栏重建恢复。");
     }
 
     private static void VerifyPlacementFallback(PixelRect bounds)
