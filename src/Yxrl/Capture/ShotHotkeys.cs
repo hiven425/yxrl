@@ -38,6 +38,7 @@ internal sealed class ShotHotkeys : IDisposable
             foreach (var action in new[]
             {
                 ShotAction.Start,
+                ShotAction.QuickOcr,
                 ShotAction.Clipboard,
                 ShotAction.RestorePin,
                 ShotAction.PauseRecord

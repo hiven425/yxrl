@@ -7,6 +7,7 @@ namespace Yxrl.Capture;
 internal enum ShotAction
 {
     Start,
+    QuickOcr,
     Clipboard,
     Pin,
     Ocr,
@@ -22,11 +23,12 @@ internal enum ShotAction
 
 internal sealed record ShotShortcuts(string Start = "Ctrl+1", string Clipboard = "Ctrl+2", string Pin = "Ctrl+T", string Ocr = "Shift+C",
     string Translate = "Ctrl+Q", string Record = "G", string LongShot = "L", string RestorePin = "Ctrl+3",
-    string Document = "Shift+E", string Table = "Shift+Q", string Formula = "Shift+F", string PauseRecord = "")
+    string Document = "Shift+E", string Table = "Shift+Q", string Formula = "Shift+F", string PauseRecord = "", string QuickOcr = "Ctrl+4")
 {
     public string this[ShotAction action] => action switch
     {
         ShotAction.Start => Start,
+        ShotAction.QuickOcr => QuickOcr,
         ShotAction.Clipboard => Clipboard,
         ShotAction.Pin => Pin,
         ShotAction.Ocr => Ocr,
@@ -45,6 +47,7 @@ internal sealed record ShotShortcuts(string Start = "Ctrl+1", string Clipboard =
         {
             Start = value
         },
+        ShotAction.QuickOcr => this with { QuickOcr = value },
         ShotAction.Clipboard => this with
         {
             Clipboard = value
@@ -121,6 +124,7 @@ internal sealed record CaptureOptions
     public static string Label(ShotAction action) => action switch
     {
         ShotAction.Start => "开始截图",
+        ShotAction.QuickOcr => "快捷提取文字",
         ShotAction.Clipboard => "钉住剪贴板内容",
         ShotAction.Pin => "钉住选区",
         ShotAction.Ocr => "提取文字",

@@ -98,7 +98,7 @@ internal sealed class SettingsStore(string directory, LoginStartup? startup = nu
 
     private static Capture.CaptureOptions PreserveShortcutBindings(Capture.CaptureOptions options, JsonObject saved)
     {
-        var added = new[] { Capture.ShotAction.Document, Capture.ShotAction.Table, Capture.ShotAction.Formula };
+        var added = new[] { Capture.ShotAction.Document, Capture.ShotAction.Table, Capture.ShotAction.Formula, Capture.ShotAction.QuickOcr };
         var missing = added.Where(action =>
         {
             string name = JsonNamingPolicy.CamelCase.ConvertName(action.ToString());

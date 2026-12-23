@@ -102,7 +102,7 @@ internal sealed class ShortcutSettingsPage : StackPanel
         globalHeader.Children.Add(globalTitleGroup);
         globalStack.Children.Add(globalHeader);
 
-        ShotAction[] globalActions = [ShotAction.Start, ShotAction.Clipboard, ShotAction.RestorePin, ShotAction.PauseRecord];
+        ShotAction[] globalActions = [ShotAction.Start, ShotAction.QuickOcr, ShotAction.Clipboard, ShotAction.RestorePin, ShotAction.PauseRecord];
         BuildActionRows(globalStack, globalActions, isGlobal: true);
         globalCard = SettingsCards.Card(globalStack, topMargin: 0);
         Children.Add(globalCard);

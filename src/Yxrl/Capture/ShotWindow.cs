@@ -29,6 +29,13 @@ internal enum ImageAction
     Formula
 }
 
+internal enum ShotSelectionMode
+{
+    Capture,
+    Record,
+    Ocr
+}
+
 internal sealed class ShotWindow : Window
 {
     private static readonly (string Name, Color Color)[] PaletteColors =
@@ -42,7 +49,7 @@ internal sealed class ShotWindow : Window
     ];
 
     private DesktopFrame? desktop;
-    private readonly bool recordingSelection;
+    private readonly ShotSelectionMode selectionMode;
     private readonly CaptureTools tools;
     private readonly ShotSurface surface;
     private readonly Grid root = new() { Background = Brushes.Transparent };
@@ -99,7 +106,8 @@ internal sealed class ShotWindow : Window
     private PixelRect thumbPanOrigin;
     private DispatcherTimer? hudTimer, passthroughTimer;
     private Window? passthroughBar;
-    private MenuItem? menuTopmost, menuLock, menuPassthrough, menuThumbnail;
+    private MenuItem? menuOcr, menuTopmost, menuLock, menuPassthrough, menuThumbnail;
+    private readonly List<(MenuItem Item, ShotAction Action)> recognitionMenuItems = [];
 
     public bool Selecting => desktop is not null;
     internal double PinOpacity => pinOpacity;
@@ -107,11 +115,11 @@ internal sealed class ShotWindow : Window
     internal bool IsThumbnailMode => thumbnailMode;
 
     public ShotWindow(CaptureTools tools, ShotDocument document, DesktopFrame? desktop = null,
-        PixelRect? placement = null, bool recordingSelection = false, double initialOpacity = 1.0)
+        PixelRect? placement = null, ShotSelectionMode selectionMode = ShotSelectionMode.Capture, double initialOpacity = 1.0)
     {
         this.tools = tools;
         this.desktop = desktop;
-        this.recordingSelection = recordingSelection;
+        this.selectionMode = selectionMode;
         pinOpacity = Math.Clamp(initialOpacity, 0.1, 1.0);
         editing = Selecting;
         Title = Selecting ? "YXRL 截图选区" : "YXRL 桌面贴图";
@@ -133,7 +141,8 @@ internal sealed class ShotWindow : Window
         surface.InlineTextRequested += OpenInlineText;
         surface.SelectionDoubleClicked += () =>
         {
-            if (recordingSelection) OpenRecorder();
+            if (selectionMode == ShotSelectionMode.Record) OpenRecorder();
+            else if (selectionMode == ShotSelectionMode.Ocr) Run(ImageAction.Ocr);
             else Run(ImageAction.Copy);
         };
         AutomationProperties.SetName(surface, Selecting ? "截图画布" : "贴图画布");
@@ -397,10 +406,16 @@ internal sealed class ShotWindow : Window
             surface.ClearAllMarks();
         });
         AddSeparator();
-        var recognition = AddToolButton("识别 ▾", "识别", () => { });
+        AddToolButton("提取文字", "提取文字", () => Run(ImageAction.Ocr), primary: Selecting && selectionMode == ShotSelectionMode.Ocr);
+        var recognition = AddToolButton("更多识别 ▾", "更多识别", () => { });
         recognition.ContextMenu = new ContextMenu { Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom, PlacementTarget = recognition };
-        AddRecognitionItems(recognition.ContextMenu.Items);
-        recognition.Click += (_, _) => recognition.ContextMenu.IsOpen = true;
+        AddAdvancedRecognitionItems(recognition.ContextMenu.Items);
+        recognition.ContextMenu.Opened += (_, _) => RefreshRecognitionGestures();
+        recognition.Click += (_, _) =>
+        {
+            RefreshRecognitionGestures();
+            recognition.ContextMenu.IsOpen = true;
+        };
         AddToolButton("翻译", "打开翻译", () => Run(ImageAction.Translate));
         if (Selecting)
         {
@@ -409,7 +424,7 @@ internal sealed class ShotWindow : Window
             AddToolButton("录屏", "录制屏幕", OpenRecorder);
         }
         AddToolButton("保存", "保存 PNG", () => Run(ImageAction.Save));
-        AddToolButton("复制", "复制图片", () => Run(ImageAction.Copy), primary: true);
+        AddToolButton("复制", "复制图片", () => Run(ImageAction.Copy), primary: !(Selecting && selectionMode == ShotSelectionMode.Ocr));
         AddToolButton(
             Selecting ? VectorIcon("M 6 6 L 18 18 M 18 6 L 6 18", 13) : (object)"完成",
             Selecting ? "取消截图" : "完成标注",
@@ -743,8 +758,10 @@ internal sealed class ShotWindow : Window
         }
 
         Item("标注", ToggleEditing);
-        var recognition = new MenuItem { Header = "识别" };
-        AddRecognitionItems(recognition.Items);
+        menuOcr = Item("提取文字", () => Run(ImageAction.Ocr));
+        menuOcr.InputGestureText = tools.Options.Shortcuts[ShotAction.Ocr];
+        var recognition = new MenuItem { Header = "更多识别" };
+        AddAdvancedRecognitionItems(recognition.Items);
         ContextMenu.Items.Add(recognition);
         Item("翻译", () => Run(ImageAction.Translate));
         Item("复制图片", () => Run(ImageAction.Copy));
@@ -779,6 +796,8 @@ internal sealed class ShotWindow : Window
                 e.Handled = true;
                 return;
             }
+            if (menuOcr is not null) menuOcr.InputGestureText = tools.Options.Shortcuts[ShotAction.Ocr];
+            RefreshRecognitionGestures();
             if (menuTopmost is not null) menuTopmost.IsChecked = Topmost;
             if (menuLock is not null) menuLock.IsChecked = isLocked;
             if (menuPassthrough is not null) menuPassthrough.IsChecked = isPassthrough;
@@ -786,18 +805,26 @@ internal sealed class ShotWindow : Window
         };
     }
 
-    private void AddRecognitionItems(ItemCollection items)
+    private void AddAdvancedRecognitionItems(ItemCollection items)
     {
         foreach (var (action, shortcut) in new[]
         {
-            (ImageAction.Ocr, ShotAction.Ocr), (ImageAction.Document, ShotAction.Document),
-            (ImageAction.Table, ShotAction.Table), (ImageAction.Formula, ShotAction.Formula)
+            (ImageAction.Document, ShotAction.Document),
+            (ImageAction.Table, ShotAction.Table),
+            (ImageAction.Formula, ShotAction.Formula)
         })
         {
             var item = new MenuItem { Header = CaptureOptions.Label(shortcut), InputGestureText = tools.Options.Shortcuts[shortcut] };
             item.Click += (_, _) => Run(action);
             items.Add(item);
+            recognitionMenuItems.Add((item, shortcut));
         }
+    }
+
+    private void RefreshRecognitionGestures()
+    {
+        foreach (var (item, shortcut) in recognitionMenuItems)
+            item.InputGestureText = tools.Options.Shortcuts[shortcut];
     }
 
     private void HookPinInteractions()
@@ -1406,7 +1433,12 @@ internal sealed class ShotWindow : Window
         {
             var r = surface.Selection.Offset(desktop.Bounds.Left, desktop.Bounds.Top);
             dimensions.Text = $"{r.Left}, {r.Top}   ·   {r.Width} × {r.Height} px" +
-                (recordingSelection ? "   ·   点击「录屏」继续" : "");
+                (selectionMode switch
+                {
+                    ShotSelectionMode.Record => "   ·   点击「录屏」继续",
+                    ShotSelectionMode.Ocr => "   ·   回车或双击提取文字",
+                    _ => ""
+                });
         }
 
         PositionBars();
@@ -1721,9 +1753,12 @@ internal sealed class ShotWindow : Window
             surface.UseTool(key == Key.D4 ? MarkKind.Number : MarkKind.Text);
         else if (Selecting && key == Key.A && (mods == ModifierKeys.Control || mods == (ModifierKeys.Control | ModifierKeys.Shift)))
             surface.SelectScreen(mods.HasFlag(ModifierKeys.Shift));
-        else if (Selecting && recordingSelection && key == Key.Enter && mods == ModifierKeys.None
+        else if (Selecting && selectionMode == ShotSelectionMode.Record && key == Key.Enter && mods == ModifierKeys.None
             && Keyboard.FocusedElement is not (ButtonBase or ComboBox))
             OpenRecorder();
+        else if (Selecting && selectionMode == ShotSelectionMode.Ocr && key == Key.Enter && mods == ModifierKeys.None
+            && Keyboard.FocusedElement is not (ButtonBase or ComboBox))
+            Run(ImageAction.Ocr);
         else if (key == Key.C && (Selecting && mods == ModifierKeys.None || surface.ShowLoupe && mods == ModifierKeys.Alt)
             && surface.PickColor() is { } colorValue)
         {

@@ -83,6 +83,7 @@ internal sealed class CaptureTools : IDisposable
                         recorder.TogglePauseFromHotkey();
                     break;
                 case ShotAction.Start:
+                case ShotAction.QuickOcr:
                 case ShotAction.Record:
                     if (recorder is not null)
                     {
@@ -110,7 +111,13 @@ internal sealed class CaptureTools : IDisposable
                         Native.FlushDwm();
                     }
                     var frame = DesktopFrame.Freeze();
-                    selection = new(this, new(frame.Image), frame, recordingSelection: action == ShotAction.Record);
+                    var mode = action switch
+                    {
+                        ShotAction.Record => ShotSelectionMode.Record,
+                        ShotAction.QuickOcr => ShotSelectionMode.Ocr,
+                        _ => ShotSelectionMode.Capture
+                    };
+                    selection = new(this, new(frame.Image), frame, selectionMode: mode);
                     Show(selection);
                     break;
                 case ShotAction.Clipboard:

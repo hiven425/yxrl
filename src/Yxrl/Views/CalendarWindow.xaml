@@ -169,6 +169,7 @@
                   <Button.ContextMenu>
                     <ContextMenu>
                       <MenuItem Header="开始截图" Tag="Start" Click="CaptureCommand"/>
+                      <MenuItem Header="提取文字" Tag="QuickOcr" Click="CaptureCommand"/>
                       <MenuItem Header="录制屏幕" Tag="Record" Click="CaptureCommand"/>
                       <MenuItem Header="恢复录屏" Click="RecoverRecording"/>
                       <MenuItem Header="钉住剪贴板内容" Tag="Clipboard" Click="CaptureCommand"/>

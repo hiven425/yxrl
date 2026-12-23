@@ -15,9 +15,11 @@ internal static class RecognitionChecks
         var path = Path.Combine(root, "recognition-settings");
         Directory.CreateDirectory(path);
         var settings = new SettingsStore(path);
-        File.WriteAllText(settings.FilePath, """{"capture":{"shortcuts":{"ocr":"Shift+Q"}}}""");
+        File.WriteAllText(settings.FilePath, """{"capture":{"shortcuts":{"start":"Ctrl+4","ocr":"Shift+Q"}}}""");
         settings.Load();
-        Check(settings.ReadError is null && settings.Current.Capture.Shortcuts.Ocr == "Shift+Q" &&
+        Check(settings.ReadError is null && settings.Current.Capture.Shortcuts.Start == "Ctrl+4" &&
+            settings.Current.Capture.Shortcuts.QuickOcr == "" &&
+            settings.Current.Capture.Shortcuts.Ocr == "Shift+Q" &&
             settings.Current.Capture.Shortcuts.Table == "" && settings.Current.Capture.Shortcuts.Document == "Shift+E", "旧快捷键保留");
         Check(ShotColor.TryParse("#08F", out var color) && color.Format(0) == "#0088FF" &&
             ShotColor.TryParse(color.Format(1), out var rgb) && rgb == color &&

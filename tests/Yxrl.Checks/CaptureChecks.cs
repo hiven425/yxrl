@@ -27,8 +27,9 @@ internal static class CaptureChecks
         File.WriteAllText(store.FilePath, """{"schemaVersion":1,"clock":{"futureKey":1},"capture":{"futureOption":12}}""");
         store.Load();
         Check(store.ReadError is null && store.Current.Capture.Shortcuts.Start == "Ctrl+1" &&
+            store.Current.Capture.Shortcuts.QuickOcr == "Ctrl+4" &&
             store.Current.Capture.Shortcuts.Record == "G" && store.Current.Capture.Shortcuts.LongShot == "L", "旧配置默认值");
-        var shortcuts = new ShotShortcuts(Start: "Ctrl+Alt+F9", Ocr: "", Record: "", LongShot: "F8", RestorePin: "Ctrl+Shift+R", PauseRecord: "Ctrl+Shift+P");
+        var shortcuts = new ShotShortcuts(Start: "Ctrl+Alt+F9", QuickOcr: "Ctrl+Alt+F10", Ocr: "", Record: "", LongShot: "F8", RestorePin: "Ctrl+Shift+R", PauseRecord: "Ctrl+Shift+P");
         var customRec = new RecordingPreferences(
             HardwareAcceleration: true,
             CloseAfterExport: true,
@@ -55,7 +56,8 @@ internal static class CaptureChecks
         store.Save(changed);
         var reopened = new SettingsStore(dir.FullName);
         reopened.Load();
-        Check(reopened.Current == changed && reopened.Current.Capture.Shortcuts.RestorePin == "Ctrl+Shift+R" &&
+        Check(reopened.Current == changed && reopened.Current.Capture.Shortcuts.QuickOcr == "Ctrl+Alt+F10" &&
+            reopened.Current.Capture.Shortcuts.RestorePin == "Ctrl+Shift+R" &&
             reopened.Current.Capture.Shortcuts.PauseRecord == "Ctrl+Shift+P" &&
             reopened.Current.Capture.Recording == customRec &&
             reopened.Current.Capture.LongShot == customLong &&

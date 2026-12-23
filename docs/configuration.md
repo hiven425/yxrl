@@ -15,7 +15,7 @@
 
 ## 截图、翻译与快捷键设置
 
-设置窗口拆分为「截图与录屏」「翻译」和「快捷键」三个独立页面。`capture.enabled` 默认开启。`capture.shortcuts` 包含 `start`、`clipboard`、`pin`、`ocr`、`translate`、`record`、`longShot`、`restorePin` 和全局 `pauseRecord`，默认依次为 `Ctrl+1`、`Ctrl+2`、`Ctrl+T`、`Shift+C`、`Ctrl+Q`、`G`、`L`、`Ctrl+3` 和空字符串。空字符串表示停用该绑定。其中 `start`、`clipboard`、`restorePin` 和 `pauseRecord` 四项向 Windows 注册全局热键，其余在截图或贴图窗口内生效。旧配置中省略的字段使用默认值。录屏和长截图可使用单键或组合键。
+设置窗口拆分为「截图与录屏」「翻译」和「快捷键」三个独立页面。`capture.enabled` 默认开启。`capture.shortcuts` 包含 `start`、`quickOcr`、`clipboard`、`pin`、`ocr`、`translate`、`record`、`longShot`、`restorePin` 和全局 `pauseRecord`，默认依次为 `Ctrl+1`、`Ctrl+4`、`Ctrl+2`、`Ctrl+T`、`Shift+C`、`Ctrl+Q`、`G`、`L`、`Ctrl+3` 和空字符串。空字符串表示停用该绑定。其中 `start`、`quickOcr`、`clipboard`、`restorePin` 和 `pauseRecord` 五项向 Windows 注册全局热键，其余在截图或贴图窗口内生效。旧配置中省略的字段使用默认值（若旧配置已占用 `Ctrl+4` 则 `quickOcr` 自动留空）。录屏和长截图可使用单键或组合键。
 
 录屏每次从普通模式、24 帧/秒、无延时、显示光标开始。系统声音、麦克风、摄像头和键鼠动画默认关闭。录制和回放选项按次生效，保存位置由用户选择。恢复素材位于 `%LOCALAPPDATA%\Yxrl\RecordingRecovery`。成功快速保存、主动关闭已保存的回放或确认放弃时清理该次素材。
 
@@ -114,7 +114,7 @@
 | 分组与字段 | 默认值 | 说明与校验边界 |
 | --- | --- | --- |
 | `enabled` | `true` | 控制是否启用全局截图/贴图/恢复/暂停录制热键与月历底栏入口。 |
-| `shortcuts` | 见 [windows.md](windows.md) | 含 `start`（`Ctrl+1`）、`clipboard`（`Ctrl+2`）、`pin`（`Ctrl+T`）、`ocr`（`Shift+C`）、`translate`（`Ctrl+Q`）、`record`（`G`）、`longShot`（`L`）、`restorePin`（`Ctrl+3`）、`document`（`Shift+E`）、`table`（`Shift+Q`）、`formula`（`Shift+F`）与全局 `pauseRecord`（默认 `""`）。 |
+| `shortcuts` | 见 [windows.md](windows.md) | 含 `start`（`Ctrl+1`）、`quickOcr`（`Ctrl+4`）、`clipboard`（`Ctrl+2`）、`pin`（`Ctrl+T`）、`ocr`（`Shift+C`）、`translate`（`Ctrl+Q`）、`record`（`G`）、`longShot`（`L`）、`restorePin`（`Ctrl+3`）、`document`（`Shift+E`）、`table`（`Shift+Q`）、`formula`（`Shift+F`）与全局 `pauseRecord`（默认 `""`）。 |
 | `recording.hardwareAcceleration` | `false` | 控制条与回放窗的硬件加速默认开关，可在设置页点击「测试硬件加速」通过 Media Foundation MFT 实测可用性。 |
 | `recording.closeAfterExport` | `false` | 回放页导出或复制文件后是否自动关闭回放窗口（保留原素材需在未关闭时操作或从设置开关切换）。 |
 | `recording.hideToolbarWhenRecording` | `true` | 录制与定位时默认启用系统窗口排除捕获，避免控制条入画；仅关闭后允许控制条被录入画面。 |

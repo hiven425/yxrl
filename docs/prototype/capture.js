@@ -3,6 +3,7 @@ const CapturePreview = (function createPreview() {
   const { e, settingsFrame } = CalendarViews;
   const defaults = {
     start: "Ctrl+1",
+    quickOcr: "Ctrl+4",
     clipboard: "Ctrl+2",
     pin: "Ctrl+T",
     ocr: "Shift+C",
@@ -17,6 +18,7 @@ const CapturePreview = (function createPreview() {
   };
   const labels = {
     start: "开始截图",
+    quickOcr: "快捷提取文字",
     clipboard: "钉住剪贴板内容",
     pin: "钉住选区",
     ocr: "提取文字",
@@ -62,7 +64,8 @@ const CapturePreview = (function createPreview() {
     undo: "撤销",
     redo: "重做",
     clearMarks: "清空标注",
-    "recognition-menu": "识别",
+    ocr: "提取文字",
+    "recognition-menu": "更多识别",
     translate: "翻译",
     pin: "钉住",
     scroll: "长截图",
@@ -86,7 +89,7 @@ const CapturePreview = (function createPreview() {
   ];
   const languages = ["简体中文", "繁體中文", "英文", "日文", "韩文", "法文", "德文", "西班牙语", "欧洲葡萄牙语", "印度尼西亚语", "马来语", "意大利语", "俄语", "泰语", "越南语", "阿拉伯语", "土耳其语"];
   const languageOptions = languages.map(name => `<option value="${name}"></option>`).join("");
-  const recognitionKinds = ["ocr", "document", "table", "formula"];
+  const recognitionKinds = ["document", "table", "formula"];
   const installed = new Set();
   let keys,
     enabled,
@@ -156,7 +159,7 @@ const CapturePreview = (function createPreview() {
     return settingsFrame(
       "截图与录屏",
       "captureSettings",
-      `<section class="option-group"><div class="option-row"><span class="option-label shot-enable-label"><strong>启用截图工具</strong><small class="shot-status">开启后可通过全局快捷键（Ctrl+1 截图、Ctrl+2 贴图、Ctrl+3 恢复）与月历底栏入口呼出</small></span><label class="shot-switch-wrap"><input id="shot-enabled" type="checkbox" class="shot-switch-input" ${enabled ? "checked" : ""} aria-label="启用截图工具"><span class="shot-switch-track" aria-hidden="true"><i></i></span></label></div><div class="shot-ocr-banner"><i aria-hidden="true"></i><span>已内置 PP-OCRv5 离线文字识别模型，无需网络或 API 即可直接提取与校对中英文。</span></div></section>
+      `<section class="option-group"><div class="option-row"><span class="option-label shot-enable-label"><strong>启用截图工具</strong><small class="shot-status">开启后可通过全局快捷键（Ctrl+1 截图、Ctrl+4 提取文字、Ctrl+2 贴图、Ctrl+3 恢复）与月历底栏入口呼出</small></span><label class="shot-switch-wrap"><input id="shot-enabled" type="checkbox" class="shot-switch-input" ${enabled ? "checked" : ""} aria-label="启用截图工具"><span class="shot-switch-track" aria-hidden="true"><i></i></span></label></div><div class="shot-ocr-banner"><i aria-hidden="true"></i><span>已内置 PP-OCRv5 离线文字识别模型，无需网络或 API 即可直接提取与校对中英文。</span></div></section>
        <section class="option-group"><div class="shot-group-head"><div><h3>录屏设置</h3><small class="shot-status">配置录屏编码、键鼠动效、快速保存目录与重名处理</small></div>${button("test-hw", "测试硬件加速", "测试硬件加速", "shot-btn secondary")}</div>
          <div class="shot-rec-pref-grid">
            <label class="shot-inline-opt"><input id="rec-pref-hw" type="checkbox" ${recPrefs.hw ? "checked" : ""}>默认开启硬件加速</label>
@@ -207,7 +210,7 @@ const CapturePreview = (function createPreview() {
       "快捷键",
       "shortcutSettings",
       `${disabledBanner}
-       <section class="option-group shot-shortcuts-group" data-enabled="${enabled}"><div class="shot-group-head"><div><h3>全局快捷键</h3><small class="shot-status">点击按键帽后按下新组合键，按 Esc 取消录入</small></div>${button("restore", "恢复默认快捷键", "恢复默认快捷键", "shot-btn secondary")}</div>${renderRows(["start", "clipboard", "restorePin", "pauseRecord"], true)}</section>
+       <section class="option-group shot-shortcuts-group" data-enabled="${enabled}"><div class="shot-group-head"><div><h3>全局快捷键</h3><small class="shot-status">点击按键帽后按下新组合键，按 Esc 取消录入</small></div>${button("restore", "恢复默认快捷键", "恢复默认快捷键", "shot-btn secondary")}</div>${renderRows(["start", "quickOcr", "clipboard", "restorePin", "pauseRecord"], true)}</section>
        <section class="option-group"><div class="shot-group-head"><div><h3>工具内快捷键</h3><small class="shot-status">在截图选区、贴图或长截图窗口内生效</small></div></div>${renderRows(["pin", "record", "scroll", "ocr", "translate", "document", "table", "formula"], false)}</section>`,
     );
   }
@@ -630,7 +633,7 @@ const CapturePreview = (function createPreview() {
       editor = null;
     }
   }
-  function start(pin = null) {
+  function start(pin = null, mode = "capture") {
     if (!enabled) return announce("截图工具已关闭");
     if (editor) return;
     if (!pin) {
@@ -654,12 +657,14 @@ const CapturePreview = (function createPreview() {
     const choices = element("div", "shot-tool-buttons", bar);
     choices.setAttribute("role", "toolbar");
     const toolEntries = Object.entries(names).map(([k, v]) => button(k, v, glyphs[k] || v, "shot-btn shot-tool-icon"));
+    const ocrPrimary = !pin && mode === "ocr";
     const actionEntries = Object.entries(actions)
       .filter(([k]) => !pin || !["pin", "record", "scroll"].includes(k))
       .map(([k, v]) => {
         if (k === "undo" || k === "redo") return button(k, v, glyphs[k], "shot-btn shot-tool-icon");
         if (k === "close") return pin ? button("apply", "完成标注") : button(k, v, glyphs.close, "shot-btn shot-tool-icon");
-        return button(k, v, glyphs[k] || v, k === "copy" ? "shot-btn primary" : "shot-btn");
+        const isPrimary = ocrPrimary ? k === "ocr" : k === "copy";
+        return button(k, v, glyphs[k] || v, isPrimary ? "shot-btn primary" : "shot-btn");
       });
     choices.innerHTML =
       toolEntries.join("") +
@@ -681,6 +686,7 @@ const CapturePreview = (function createPreview() {
       ${button("number-note", "编辑编号说明", "编号说明")}`;
     editor = {
       pin,
+      mode: pin ? "pin" : mode,
       layer,
       c,
       source,
@@ -875,7 +881,7 @@ const CapturePreview = (function createPreview() {
         const hit = hitMark(c.getContext("2d"), ed.tool, p, ed.marks);
         if (hit) { textEditor(ed, p, hit); return; }
       }
-      if (!ed.tool && !ed.pin && inside(ed.sel, p)) execute("copy");
+      if (!ed.tool && !ed.pin && inside(ed.sel, p)) execute(ed.mode === "ocr" ? "ocr" : "copy");
     };
     c.onwheel = ev => {
       const ed = editor;
@@ -941,7 +947,8 @@ const CapturePreview = (function createPreview() {
     const tools = element("div", "shot-pin-actions", box);
     tools.innerHTML =
       button("edit-pin", "标注") +
-      button("recognition-menu", "识别") +
+      button("ocr", "提取文字") +
+      button("recognition-menu", "更多识别") +
       button("translate", "翻译") +
       button("pin-top", "置顶 (T)", "置顶") +
       button("pin-lock", "锁定 (L)", "锁定") +
@@ -2125,6 +2132,7 @@ const CapturePreview = (function createPreview() {
       menu.setAttribute("role", "menu");
       menu.innerHTML =
         button("start", "开始截图") +
+        button("quickOcr", "提取文字") +
         button("video-select", "录制屏幕") +
         button("video-recover", "恢复录屏") +
         button("clipboard", "钉住剪贴板内容") +
@@ -2229,6 +2237,7 @@ const CapturePreview = (function createPreview() {
     if (id.startsWith("scroll-")) return scrollAction(id);
     if (!enabled) return announce("截图工具已关闭");
     if (id === "start") return start();
+    if (id === "quickOcr") { start(null, "ocr"); return announce("框选要识别的区域，点击「提取文字」或回车直接识别"); }
     if (id === "video-select") { start(); return announce("选择要录制的区域，再点击录屏"); }
     if (id === "demo-text-pin") return pinClipboardValue("项目周会\n周五 14:30 · B 会议室");
     if (id === "demo-color-pin") return pinClipboardValue("#0485F7");
@@ -2376,7 +2385,7 @@ const CapturePreview = (function createPreview() {
       return;
     }
     if (enabled && !editor) {
-      const globalId = ["start", "clipboard", "restorePin"].find((k) => keys[k] === chord);
+      const globalId = ["start", "quickOcr", "clipboard", "restorePin"].find((k) => keys[k] === chord);
       if (globalId) {
         ev.preventDefault();
         ev.stopImmediatePropagation();
@@ -2407,7 +2416,7 @@ const CapturePreview = (function createPreview() {
       Object.keys(keys).find(
         (k) =>
           keys[k] === chord &&
-          (["start", "clipboard", "restorePin"].includes(k) || (["record", "scroll", "pin"].includes(k) ? editor?.sel && !editor.pin : editor?.sel || pin)),
+          (["start", "quickOcr", "clipboard", "restorePin"].includes(k) || (["record", "scroll", "pin"].includes(k) ? editor?.sel && !editor.pin : editor?.sel || pin)),
       );
     if (base === "Escape" && recordingClip?.annotating) {
       ev.preventDefault();
@@ -2505,7 +2514,7 @@ const CapturePreview = (function createPreview() {
       return;
     }
     if (editor?.sel && ["Enter", "Ctrl+C", "Ctrl+S", "Ctrl+Z", "Ctrl+Y"].includes(chord))
-      id = { Enter: "copy", "Ctrl+C": "copy", "Ctrl+S": "save", "Ctrl+Z": "undo", "Ctrl+Y": "redo" }[chord];
+      id = { Enter: editor.mode === "ocr" ? "ocr" : "copy", "Ctrl+C": "copy", "Ctrl+S": "save", "Ctrl+Z": "undo", "Ctrl+Y": "redo" }[chord];
     if (editor && !editor.pin && base === "Enter" && !editor.sel) {
       editor.sel = { ...editor.source.window };
       draw();

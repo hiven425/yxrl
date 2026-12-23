@@ -93,7 +93,7 @@ internal partial class CalendarWindow : Window
             return;
         }
         var action = Enum.Parse<Capture.ShotAction>(name);
-        if (action is Capture.ShotAction.Start or Capture.ShotAction.Record) {
+        if (action is Capture.ShotAction.Start or Capture.ShotAction.QuickOcr or Capture.ShotAction.Record) {
             Dismiss();
             Dispatcher.InvokeAsync(async () => {
                 Native.FlushDwm();

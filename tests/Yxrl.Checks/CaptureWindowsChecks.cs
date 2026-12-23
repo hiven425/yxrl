@@ -26,9 +26,9 @@ internal static class CaptureWindowsChecks
     private static extern int DwmFlush();
     [DllImport("user32")]
     private static extern nint SetThreadDpiAwarenessContext(nint context);
-    private static CaptureOptions Global(string start = "", string clipboard = "", string restorePin = "", string pauseRecord = "") => new()
+    private static CaptureOptions Global(string start = "", string clipboard = "", string restorePin = "", string pauseRecord = "", string quickOcr = "") => new()
     {
-        Shortcuts = new ShotShortcuts(Start: start, Clipboard: clipboard, RestorePin: restorePin, PauseRecord: pauseRecord)
+        Shortcuts = new ShotShortcuts(Start: start, Clipboard: clipboard, RestorePin: restorePin, PauseRecord: pauseRecord, QuickOcr: quickOcr)
     };
     private static void Check(bool ok, string message)
     {
@@ -89,7 +89,7 @@ internal static class CaptureWindowsChecks
             }
 
             keys.Apply(new CaptureOptions { Enabled = false }, true);
-            probe.Apply(Global(a, b, pauseRecord: free), true);
+            probe.Apply(Global(a, b, pauseRecord: free, quickOcr: "Ctrl+Alt+Shift+F23"), true);
         }
 
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown, Resources = CalendarResources() };
@@ -1006,6 +1006,8 @@ internal static class CaptureWindowsChecks
 
         var shortcutSettings = new ShortcutSettingsPage();
         shortcutSettings.Load(store.Current, tools);
+        Check(All<Button>(shortcutSettings).Any(b => AutomationProperties.GetName(b) == "快捷提取文字快捷键"),
+            "快捷键设置页缺少全局「快捷提取文字」录入项");
         shortcutSettings.SetCaptureEnabled(false);
         Check(All<TextBlock>(shortcutSettings).Any(t => t.Visibility == Visibility.Visible && t.Text.Contains("截图工具当前已关闭")),
             "停用截图工具时快捷键页未显示提示横幅");
@@ -1095,7 +1097,52 @@ internal static class CaptureWindowsChecks
             store.Save(store.Current with { Breaks = originalBreaks });
         }
 
-        Console.WriteLine("通过：文档置顶保护、TextToolWindow 窄窗、ValuePinWindow 圆角、DayDetail 提醒列表、设置拆分页与健康休息页。");
+        // 7. 「提取文字」独立一级入口：选区工具栏、贴图右键、快捷识别选区模式与月历菜单
+        var offBounds = new PixelRect(-20000, -20000, -20000 + image.PixelWidth, -20000 + image.PixelHeight);
+        var ocrFrame = new DesktopFrame(image, offBounds, [offBounds]);
+        var capWin = new ShotWindow(tools, new ShotDocument(image), ocrFrame) { ShowActivated = false };
+        var ocrModeWin = new ShotWindow(tools, new ShotDocument(image), ocrFrame, selectionMode: ShotSelectionMode.Ocr) { ShowActivated = false };
+        var pinMenuWin = new ShotWindow(tools, new ShotDocument(image), placement: offBounds) { ShowActivated = false };
+        try
+        {
+            capWin.Show();
+            ocrModeWin.Show();
+            Pump(40);
+            var capButtons = All<Button>(capWin);
+            Check(capButtons.Any(b => Equals(b.Content, "提取文字")), "截图工具栏应将「提取文字」作为独立一级按钮");
+            var moreBtn = capButtons.Single(b => Equals(b.Content, "更多识别 ▾"));
+            var moreHeaders = moreBtn.ContextMenu!.Items.OfType<MenuItem>().Select(m => m.Header?.ToString()).ToArray();
+            Check(moreHeaders.SequenceEqual(["文档识别", "图片转表格", "公式识别"]),
+                "「更多识别 ▾」应只保留文档、表格、公式三项高级识别");
+
+            var ocrDirectBtn = All<Button>(ocrModeWin).Single(b => Equals(b.Content, "提取文字"));
+            Check(ReferenceEquals(ocrDirectBtn.Style, ocrModeWin.TryFindResource("PrimaryButton")),
+                "快捷提取文字模式下应将「提取文字」高亮为主按钮");
+
+            var pinTopHeaders = pinMenuWin.ContextMenu!.Items.OfType<MenuItem>().Select(m => m.Header?.ToString()).ToArray();
+            Check(pinTopHeaders.Contains("提取文字") && pinTopHeaders.Contains("更多识别"),
+                "贴图右键菜单应将「提取文字」提升为一级菜单项并保留「更多识别」子菜单");
+            var pinMoreSub = pinMenuWin.ContextMenu.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "更多识别"));
+            Check(pinMoreSub.Items.OfType<MenuItem>().Select(m => m.Header?.ToString()).SequenceEqual(["文档识别", "图片转表格", "公式识别"]),
+                "贴图右键「更多识别」子菜单项不符");
+
+            var calMenuWin = new CalendarWindow(store, cal, breakWeather, remStore, _ => { }, tools);
+            try
+            {
+                var capEntry = (Button)calMenuWin.FindName("CaptureEntry");
+                var calMenuTags = capEntry.ContextMenu!.Items.OfType<MenuItem>().Select(m => (m.Header?.ToString(), m.Tag?.ToString())).ToArray();
+                Check(calMenuTags.Contains(("提取文字", "QuickOcr")), "月历「截图工具」菜单缺少直达「提取文字」入口");
+            }
+            finally { calMenuWin.Finish(); }
+        }
+        finally
+        {
+            capWin.Close();
+            ocrModeWin.Close();
+            pinMenuWin.Close();
+        }
+
+        Console.WriteLine("通过：文档置顶保护、TextToolWindow 窄窗、ValuePinWindow 圆角、DayDetail 提醒列表、设置拆分页、提取文字一级入口与健康休息页。");
     }
 
     private static void VerifyLoginStartup(string directory)
