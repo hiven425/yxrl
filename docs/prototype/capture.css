@@ -961,6 +961,11 @@
 .shot-fields .shot-col-head {
   margin-bottom: 0;
 }
+.shot-col-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 .shot-fields .shot-btn {
   min-height: 26px;
   padding: 2px 10px;

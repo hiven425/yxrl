@@ -468,6 +468,14 @@ internal sealed class RecordingWindow : Window
 
     internal void RefreshTheme() => ApplyChrome();
 
+    internal void NotifyQuickOcrUnavailable()
+    {
+        if (IsRecordingActive)
+            SetStatus((paused ? "已暂停" : "正在录制") + "，请结束录屏后再提取文字。", stateDotKey: paused ? "Warning" : "DangerFill");
+        else
+            Activate();
+    }
+
     internal void TogglePauseFromHotkey()
     {
         if (IsRecordingActive)

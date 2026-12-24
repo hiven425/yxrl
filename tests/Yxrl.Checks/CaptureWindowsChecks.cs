@@ -351,6 +351,9 @@ internal static class CaptureWindowsChecks
         Click(controls, "开始录制");
         Pump(80);
         Check(frame.State == RecordingFrameState.Live, "开始录制后录制范围框未切换为录制红框状态");
+        tools.Invoke(ShotAction.QuickOcr);
+        Check(frame.State == RecordingFrameState.Live && All<TextBlock>(controls).Any(t => t.Text.Contains("请结束录屏后再提取文字")),
+            "快捷提取文字不应暂停录制");
         using var tone = audio ? Tone() : null;
         using var player = tone is not null ? new SoundPlayer(tone) : null;
         if (audio)
@@ -362,6 +365,9 @@ internal static class CaptureWindowsChecks
         Check(!All<ComboBox>(controls).Single(c => AutomationProperties.GetName(c) == "模式").IsVisible, "开始录制后参数卡应自动收起");
         Click(controls, "暂停");
         Check(frame.State == RecordingFrameState.Paused, "暂停后录制范围框未切换为暂停状态");
+        tools.Invoke(ShotAction.QuickOcr);
+        Check(frame.State == RecordingFrameState.Paused && All<TextBlock>(controls).Any(t => t.Text.StartsWith("已暂停，请结束录屏")),
+            "快捷提取文字不应恢复已暂停的录制");
         Color(Brushes.Blue);
         Pump(500);
         Color(Brushes.LimeGreen);
@@ -1036,8 +1042,35 @@ internal static class CaptureWindowsChecks
             Check(autoStub.Calls == 1 && autoDst.Text.Contains("设计评审") &&
                 All<TextBlock>(autoWin).Any(t => t.Text.Contains("翻译完成")),
                 $"点击翻译识别完成后应自动翻译，实际请求次数={autoStub.Calls}，译文={autoDst.Text}");
+            Click(autoWin, "重新提取");
+            autoDeadline = DateTime.UtcNow.AddSeconds(45);
+            while (DateTime.UtcNow < autoDeadline && !All<Button>(autoWin).Single(b => Equals(b.Content, "重新提取")).IsEnabled)
+                Pump(80);
+            Check(autoStub.Calls == 1 && autoDst.Text.Length == 0 && All<TextBlock>(autoWin).Any(t => t.Text.Contains("已重新提取原文")),
+                "重新提取应只更新原文并清空旧译文");
+            Click(autoWin, "翻译");
+            Check(autoStub.Calls == 2 && autoDst.Text.Contains("设计评审"), "重新提取后应能主动翻译");
             autoWin.Close();
             Pump(30);
+
+            File.WriteAllText(autoStore.FilePath, "broken");
+            autoStore.Load();
+            Check(autoStore.ReadError is not null, "损坏配置没有标记为读取失败");
+            Check(autoTools.Output(fixture, ImageAction.Translate, new ShotDocument(image), null), "配置异常仍应允许本机 OCR");
+            var blocked = app.Windows.OfType<TextToolWindow>().Single(w => w.Title == "YXRL 截图翻译");
+            autoDeadline = DateTime.UtcNow.AddSeconds(45);
+            while (DateTime.UtcNow < autoDeadline && !All<TextBlock>(blocked).Any(t => t.Text.Contains("已暂停翻译")))
+                Pump(80);
+            Check(All<TextBox>(blocked).Any(t => t.Text.Contains("Room", StringComparison.OrdinalIgnoreCase)) &&
+                All<TextBlock>(blocked).Any(t => t.Text.Contains("已暂停翻译")) && autoStub.Calls == 2, "配置失败时应保留 OCR，禁止自动请求");
+            Click(blocked, "翻译");
+            transSettings.Load(autoStore.Current, autoTools);
+            All<Button>(transSettings).Single(b => Equals(b.Content, "测试连接")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump(60);
+            Check(autoStub.Calls == 2 && All<TextBlock>(transSettings).Any(t => t.Text.Contains("已暂停翻译")),
+                "配置失败时手动翻译和测试连接仍发出了请求");
+            blocked.Close();
+            Console.WriteLine("通过：首次自动翻译、重新提取只更新原文、配置错误阻止三种翻译请求并保留本机 OCR。");
         }
         finally
         {

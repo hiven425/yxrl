@@ -166,14 +166,11 @@ internal sealed class TranslationService : IDisposable
         };
     }
 
-    private async Task<string> TranslateGoogleAsync(string original, string target, CancellationToken token)
+    private Task<string> TranslateGoogleAsync(string original, string target, CancellationToken token)
     {
         string targetCode = TranslationOptions.ResolveLanguageCode(target, TranslationOptions.ProviderGoogle);
-        var chunks = SplitChunks(original, maxChars: 4200, maxUtf8Bytes: 12000);
-        var parts = new List<string>(chunks.Count);
-        foreach (var chunk in chunks)
-            parts.Add(await TranslateGoogleChunkAsync(chunk, targetCode, token).ConfigureAwait(false));
-        return string.Join("\n", parts).Trim();
+        return TranslateChunksAsync(original, maxChars: 4200, maxUtf8Bytes: 12000,
+            chunk => TranslateGoogleChunkAsync(chunk, targetCode, token), token);
     }
 
     private async Task<string> TranslateGoogleChunkAsync(string chunk, string targetCode, CancellationToken token)
@@ -285,14 +282,11 @@ internal sealed class TranslationService : IDisposable
         return false;
     }
 
-    private async Task<string> TranslateBingAsync(string original, string target, CancellationToken token)
+    private Task<string> TranslateBingAsync(string original, string target, CancellationToken token)
     {
         string targetCode = TranslationOptions.ResolveLanguageCode(target, TranslationOptions.ProviderBing);
-        var chunks = SplitChunks(original, maxChars: 950, maxUtf8Bytes: 3800);
-        var parts = new List<string>(chunks.Count);
-        foreach (var chunk in chunks)
-            parts.Add(await TranslateBingChunkAsync(chunk, targetCode, token).ConfigureAwait(false));
-        return string.Join("\n", parts).Trim();
+        return TranslateChunksAsync(original, maxChars: 950, maxUtf8Bytes: 3800,
+            chunk => TranslateBingChunkAsync(chunk, targetCode, token), token);
     }
 
     private async Task<string> TranslateBingChunkAsync(string chunk, string targetCode, CancellationToken token)
@@ -411,14 +405,12 @@ internal sealed class TranslationService : IDisposable
             bingSession = null;
     }
 
-    private async Task<string> TranslateMyMemoryAsync(string original, string target, CancellationToken token)
+    private Task<string> TranslateMyMemoryAsync(string original, string target, CancellationToken token)
     {
         string targetCode = TranslationOptions.ResolveLanguageCode(target, TranslationOptions.ProviderMyMemory);
         string sourceCode = GuessSourceLanguage(original, targetCode);
         // MyMemory free GET API enforces a 500-byte limit on q.
-        var chunks = SplitChunks(original, maxChars: 420, maxUtf8Bytes: 440);
-        var parts = new List<string>(chunks.Count);
-        foreach (var chunk in chunks)
+        return TranslateChunksAsync(original, maxChars: 420, maxUtf8Bytes: 440, async chunk =>
         {
             var url = $"https://api.mymemory.translated.net/get?q={Uri.EscapeDataString(chunk)}&langpair={Uri.EscapeDataString(sourceCode)}|{Uri.EscapeDataString(targetCode)}";
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
@@ -456,15 +448,12 @@ internal sealed class TranslationService : IDisposable
                     textNode.GetString() is { } value &&
                     !string.IsNullOrWhiteSpace(value))
                 {
-                    parts.Add(WebUtility.HtmlDecode(value).Trim());
-                    continue;
+                    return WebUtility.HtmlDecode(value).Trim();
                 }
             }
 
             throw new InvalidDataException("MyMemory 返回了空译文或无法识别的响应格式。");
-        }
-
-        return string.Join("\n", parts).Trim();
+        }, token);
     }
 
     internal static string GuessSourceLanguage(string text, string targetCode)
@@ -499,66 +488,60 @@ internal sealed class TranslationService : IDisposable
         return guess;
     }
 
-    internal static IReadOnlyList<string> SplitChunks(string text, int maxChars, int maxUtf8Bytes)
+    private static async Task<string> TranslateChunksAsync(string text, int maxChars, int maxUtf8Bytes,
+        Func<string, Task<string>> translate, CancellationToken token)
     {
-        string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
-        if (normalized.Length <= maxChars && Encoding.UTF8.GetByteCount(normalized) <= maxUtf8Bytes)
-            return [normalized];
-
-        var chunks = new List<string>();
-        var current = new StringBuilder();
-        int currentBytes = 0;
-
-        void Flush()
+        var result = new StringBuilder();
+        int offset = 0;
+        foreach (var range in SplitChunks(text, maxChars, maxUtf8Bytes))
         {
-            if (current.Length > 0)
-            {
-                chunks.Add(current.ToString());
-                current.Clear();
-                currentBytes = 0;
-            }
+            token.ThrowIfCancellationRequested();
+            // Copy original separators locally. A length limit alone never introduces a line break.
+            result.Append(text, offset, range.Start.Value - offset);
+            result.Append(await translate(text[range]).ConfigureAwait(false));
+            offset = range.End.Value;
         }
+        return result.Append(text, offset, text.Length - offset).ToString();
+    }
 
-        foreach (var line in normalized.Split('\n'))
+    internal static IEnumerable<Range> SplitChunks(string text, int maxChars, int maxUtf8Bytes)
+    {
+        int start = 0;
+        while (start < text.Length)
         {
-            int lineBytes = Encoding.UTF8.GetByteCount(line);
-            int sepChars = current.Length > 0 ? 1 : 0;
-            if (line.Length <= maxChars && lineBytes <= maxUtf8Bytes)
+            while (start < text.Length && char.IsWhiteSpace(text[start])) start++;
+            if (start == text.Length) yield break;
+
+            int end = start, bytes = 0, lineBreak = start, wordBreak = start;
+            while (end < text.Length)
             {
-                if (current.Length > 0 && (current.Length + sepChars + line.Length > maxChars || currentBytes + sepChars + lineBytes > maxUtf8Bytes))
-                    Flush();
-                if (current.Length > 0)
+                if (!Rune.TryGetRuneAt(text, end, out var rune))
+                    throw new FormatException("原文包含不完整的字符，请重新选择或输入原文。");
+                if (end - start + rune.Utf16SequenceLength > maxChars || bytes + rune.Utf8SequenceLength > maxUtf8Bytes)
                 {
-                    current.Append('\n');
-                    currentBytes++;
+                    if (end == start)
+                        throw new ArgumentException("翻译分段上限不足以容纳一个字符。");
+                    if (!Rune.IsWhiteSpace(rune))
+                        end = lineBreak > start ? lineBreak : wordBreak > start ? wordBreak : end;
+                    break;
                 }
-                current.Append(line);
-                currentBytes += lineBytes;
-            }
-            else
-            {
-                Flush();
-                var part = new StringBuilder();
-                int partBytes = 0;
-                foreach (var rune in line.EnumerateRunes())
+                if (rune.Value is '\n' or '\r')
                 {
-                    int runeLen = rune.Utf16SequenceLength;
-                    int runeBytes = rune.Utf8SequenceLength;
-                    if (part.Length > 0 && (part.Length + runeLen > maxChars || partBytes + runeBytes > maxUtf8Bytes))
-                    {
-                        chunks.Add(part.ToString());
-                        part.Clear();
-                        partBytes = 0;
-                    }
-                    part.Append(rune);
-                    partBytes += runeBytes;
+                    // Keep blank lines and CRLF intact, even if the provider trims whitespace.
+                    int next = end + 1;
+                    if (rune.Value == '\r' && next < text.Length && text[next] == '\n') next++;
+                    while (next < text.Length && text[next] is ' ' or '\t') next++;
+                    if (next < text.Length && text[next] is '\r' or '\n') break;
+                    lineBreak = end;
                 }
-                if (part.Length > 0)
-                    chunks.Add(part.ToString());
+                if (Rune.IsWhiteSpace(rune)) wordBreak = end;
+                bytes += rune.Utf8SequenceLength;
+                end += rune.Utf16SequenceLength;
             }
+            while (end > start && char.IsWhiteSpace(text[end - 1])) end--;
+            yield return start..end;
+            start = end;
         }
-        Flush();
-        return chunks;
     }
 
     private async Task<string> TranslateOpenAiAsync(TranslationOptions options, string original, string target, string? key, CancellationToken token)

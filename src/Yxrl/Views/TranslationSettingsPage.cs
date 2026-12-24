@@ -205,14 +205,7 @@ internal sealed class TranslationSettingsPage : StackPanel
         {
             var opts = Translation;
             opts.Validate();
-            string? key = null;
-            if (opts.UsesCustomEndpoint)
-            {
-                var endpoint = opts.Endpoint() ?? throw new FormatException("请先填写 API 基础地址和模型名。");
-                key = EditedSecret is { Length: > 0 } ? EditedSecret
-                    : EditedSecret == "" ? null : TranslationCredential.Read(endpoint);
-            }
-            var reply = await tools.Translator.Translate(opts, "Hello", string.IsNullOrWhiteSpace(opts.TargetLanguage) ? "简体中文" : opts.TargetLanguage, key, token);
+            var reply = await tools.Translate(opts, "Hello", opts.TargetLanguage, token, EditedSecret);
             if (!token.IsCancellationRequested)
                 SettingsCards.SetStatusPill(testStatusPill, testStatus, $"连接成功：{reply}", "WorkFill", "Positive");
         }

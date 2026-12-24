@@ -1117,7 +1117,7 @@ const CapturePreview = (function createPreview() {
     const layoutBar = shot
       ? `<div class="shot-layout-bar"><div class="shot-layout-left"><span class="shot-bar-label">排版</span><select class="shot-para" aria-label="段落模式"><option value="smart">智能分段</option><option value="merge">合并换行</option><option value="keep">保留换行</option></select><select class="shot-punct" aria-label="标点转换"><option value="keep">原标点</option><option value="cjk">中文标点</option><option value="en">英文标点</option></select><label class="shot-inline-opt"><input type="checkbox" class="shot-nospace">去空格</label><span class="shot-sep" aria-hidden="true"></span><span class="shot-bar-label">字号</span><div class="segments shot-size-seg" role="group" aria-label="字号"><button type="button" data-font-size="small" aria-pressed="false">小</button><button type="button" data-font-size="medium" aria-pressed="true">中</button><button type="button" data-font-size="large" aria-pressed="false">大</button></div></div><div class="shot-layout-right"><label class="shot-pill-toggle"><input type="checkbox" class="shot-show-orig" checked><span>原图</span></label><label class="shot-pill-toggle"><input type="checkbox" class="shot-panel-pin"><span>置顶</span></label></div></div>`
       : `<div class="shot-layout-bar"><div class="shot-layout-left"><span class="shot-bar-label">粘贴或输入文本，可直接使用免费翻译接口或已配置的自定义模型</span></div><div class="shot-layout-right"><label class="shot-pill-toggle"><input type="checkbox" class="shot-panel-pin"><span>置顶</span></label></div></div>`;
-    view.innerHTML = `<header><b>${shot ? (translate ? "截图翻译" : "提取文字") : "粘贴文字翻译"}</b>${button("close-panel", "关闭文字面板", glyphs.close, "shot-btn shot-tool-icon")}</header>${layoutBar}<div class="shot-columns">${shot ? '<div class="shot-original"><div class="shot-col-head"><div class="shot-col-title"><h3>识别原图</h3><span class="shot-count-pill shot-ocr-count"></span></div></div><div class="shot-original-stage"><img alt="识别原图"><canvas></canvas></div><small class="shot-pane-hint">点选或拖框文字块可同步右侧选区</small></div>' : ""}<div class="shot-fields"><div class="shot-col-head"><div class="shot-col-title"><label for="shot-source-area-${id}">${shot ? "识别与校对原文" : "原文"}</label><span class="shot-count-pill shot-src-count"></span></div><div class="shot-col-actions">${button("copy-text", "复制原文", "复制原文", "shot-btn secondary")}</div></div><textarea id="shot-source-area-${id}" class="shot-source size-medium" rows="4" placeholder="在此校对或输入需要翻译的内容"></textarea><div class="shot-translate-bridge"><label class="shot-bridge-provider"><span>服务</span><select class="shot-panel-provider" aria-label="翻译服务">${providerOptions(provider)}</select></label><label class="shot-bridge-lang"><span>目标语言</span><input class="shot-language" list="shot-lang-presets-${id}" value="${e(language)}"></label><datalist id="shot-lang-presets-${id}">${languageOptions}</datalist>${button("send", "翻译", "翻译", "shot-btn primary")}</div><div class="shot-col-head"><div class="shot-col-title"><label for="shot-result-area-${id}">译文</label><span class="shot-count-pill shot-dst-count"></span></div><div class="shot-col-actions">${button("copy-result", "复制译文", "复制译文", "shot-btn secondary")}</div></div><textarea id="shot-result-area-${id}" class="shot-result size-medium" rows="3" readonly placeholder="选择翻译服务与目标语言后点击「翻译」，优先翻译当前选中内容"></textarea></div></div><footer class="shot-panel-footer"><div class="shot-status-wrap"><i class="shot-status-dot" data-state="muted" aria-hidden="true"></i><small role="status" class="shot-status"></small></div><div class="shot-footer-right">${shot ? '<label class="shot-inline-opt"><input type="checkbox" class="shot-copy-close">复制全部后关闭</label>' : ""}<span class="shot-esc-hint">Ctrl+Enter 翻译 · Esc 关闭</span></div></footer>`;
+    view.innerHTML = `<header><b>${shot ? (translate ? "截图翻译" : "提取文字") : "粘贴文字翻译"}</b>${button("close-panel", "关闭文字面板", glyphs.close, "shot-btn shot-tool-icon")}</header>${layoutBar}<div class="shot-columns">${shot ? '<div class="shot-original"><div class="shot-col-head"><div class="shot-col-title"><h3>识别原图</h3><span class="shot-count-pill shot-ocr-count"></span></div></div><div class="shot-original-stage"><img alt="识别原图"><canvas></canvas></div><small class="shot-pane-hint">点选或拖框文字块可同步右侧选区</small></div>' : ""}<div class="shot-fields"><div class="shot-col-head"><div class="shot-col-title"><label for="shot-source-area-${id}">${shot ? "识别与校对原文" : "原文"}</label><span class="shot-count-pill shot-src-count"></span></div><div class="shot-col-actions">${shot ? button("refresh-ocr", "重新提取", "重新提取", "shot-btn secondary") : ""}${button("copy-text", "复制原文", "复制原文", "shot-btn secondary")}</div></div><textarea id="shot-source-area-${id}" class="shot-source size-medium" rows="4" placeholder="在此校对或输入需要翻译的内容"></textarea><div class="shot-translate-bridge"><label class="shot-bridge-provider"><span>服务</span><select class="shot-panel-provider" aria-label="翻译服务">${providerOptions(provider)}</select></label><label class="shot-bridge-lang"><span>目标语言</span><input class="shot-language" list="shot-lang-presets-${id}" value="${e(language)}"></label><datalist id="shot-lang-presets-${id}">${languageOptions}</datalist>${button("send", "翻译", "翻译", "shot-btn primary")}</div><div class="shot-col-head"><div class="shot-col-title"><label for="shot-result-area-${id}">译文</label><span class="shot-count-pill shot-dst-count"></span></div><div class="shot-col-actions">${button("copy-result", "复制译文", "复制译文", "shot-btn secondary")}</div></div><textarea id="shot-result-area-${id}" class="shot-result size-medium" rows="3" readonly placeholder="选择翻译服务与目标语言后点击「翻译」，优先翻译当前选中内容"></textarea></div></div><footer class="shot-panel-footer"><div class="shot-status-wrap"><i class="shot-status-dot" data-state="muted" aria-hidden="true"></i><small role="status" class="shot-status"></small></div><div class="shot-footer-right">${shot ? '<label class="shot-inline-opt"><input type="checkbox" class="shot-copy-close">复制全部后关闭</label>' : ""}<span class="shot-esc-hint">Ctrl+Enter 翻译 · Esc 关闭</span></div></footer>`;
 
     const srcArea = view.querySelector(".shot-source");
     const dstArea = view.querySelector(".shot-result");
@@ -1213,6 +1213,14 @@ const CapturePreview = (function createPreview() {
       imgEl.src = shot.image.toDataURL();
       imgEl.onload = drawBoxes;
       formatWords();
+      view.querySelector('[data-shot="refresh-ocr"]').onclick = ev => {
+        ev.stopPropagation();
+        hi.clear();
+        dstArea.value = "";
+        formatWords();
+        view.setStatus(srcArea.value ? "已重新提取原文，可校对后手动翻译。" : "演示选区中没有文字");
+        srcArea.focus();
+      };
       view.querySelector(".shot-para").onchange = formatWords;
       view.querySelector(".shot-punct").onchange = formatWords;
       view.querySelector(".shot-nospace").onchange = formatWords;
@@ -2285,7 +2293,12 @@ const CapturePreview = (function createPreview() {
     if (id.startsWith("scroll-")) return scrollAction(id);
     if (!enabled) return announce("截图工具已关闭");
     if (id === "start") return start();
-    if (id === "quickOcr") { start(null, "ocr"); return announce("框选要识别的区域，点击「提取文字」或回车直接识别"); }
+    if (id === "quickOcr") {
+      if (recordingClip && recordingClip.stage !== "review")
+        return announce("请结束录屏后再提取文字。");
+      start(null, "ocr");
+      return announce("框选要识别的区域，点击「提取文字」或回车直接识别");
+    }
     if (id === "video-select") { start(); return announce("选择要录制的区域，再点击录屏"); }
     if (id === "demo-text-pin") return pinClipboardValue("项目周会\n周五 14:30 · B 会议室");
     if (id === "demo-color-pin") return pinClipboardValue("#0485F7");

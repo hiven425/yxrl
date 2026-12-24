@@ -226,7 +226,6 @@ internal sealed class TextToolWindow : Window
     private readonly Button translate, recognize, copySource, copyResult;
     private readonly BitmapSource? displayInput, ocrInput;
     private readonly CaptureTools tools;
-    private readonly bool preferTranslation;
     private readonly CancellationTokenSource life = new();
     private CancellationTokenSource? translateCts;
     private OcrDocument? document;
@@ -240,7 +239,6 @@ internal sealed class TextToolWindow : Window
     public TextToolWindow(CaptureTools tools, ShotDocument? image, bool translation)
     {
         this.tools = tools;
-        preferTranslation = translation;
         Title = image is null ? "YXRL 粘贴文字翻译" : translation ? "YXRL 截图翻译" : "YXRL 提取文字";
         if (Theme.AppIcon is { } appIcon) Icon = appIcon;
         Width = image is null ? 620 : 940;
@@ -544,8 +542,8 @@ internal sealed class TextToolWindow : Window
         {
             LayoutColumns();
             UpdateCounts();
-            if (ocrInput is not null)
-                await Recognize();
+            if (ocrInput is not null && document is null)
+                await Recognize(translation ? ImageAction.Translate : ImageAction.Ocr);
             else
                 source.Focus();
         };
@@ -895,7 +893,7 @@ internal sealed class TextToolWindow : Window
         }
     }
 
-    private async Task Recognize()
+    private async Task Recognize(ImageAction? initialAction = null)
     {
         if (closed || busy || ocrInput is null)
             return;
@@ -923,18 +921,23 @@ internal sealed class TextToolWindow : Window
                 return;
             }
 
-            if (preferTranslation)
+            if (initialAction == ImageAction.Translate)
             {
                 SetBusy(false, $"识别完成（{doc.Lines.Count} 段），正在自动翻译…", "Accent");
                 await Translate();
             }
-            else
+            else if (initialAction == ImageAction.Ocr)
             {
                 bool copied = TryCopyClipboard(formatted.Text);
                 string doneMessage = copied
                     ? $"识别完成（{doc.Lines.Count} 段），已自动复制到剪贴板。"
                     : $"识别完成（{doc.Lines.Count} 段），剪贴板占用未能自动复制，请手动复制。";
                 SetBusy(false, doneMessage, copied ? "Positive" : "Danger");
+                source.Focus();
+            }
+            else
+            {
+                SetBusy(false, "已重新提取原文，可校对后手动翻译。", "Positive");
                 source.Focus();
             }
         }
@@ -961,13 +964,7 @@ internal sealed class TextToolWindow : Window
         try
         {
             var options = tools.Translation with { Provider = SelectedProviderId };
-            string? key = null;
-            if (options.UsesCustomEndpoint)
-            {
-                var endpoint = options.Endpoint() ?? throw new FormatException("请先打开「翻译设置」，填写 API 基础地址和模型名，或切换为免费翻译服务。");
-                key = TranslationCredential.Read(endpoint);
-            }
-            var translated = await tools.Translator.Translate(options, text, language.Text, key, token);
+            var translated = await tools.Translate(options, text, language.Text, token);
             if (!closed && !token.IsCancellationRequested)
             {
                 result.Text = translated;

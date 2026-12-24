@@ -488,8 +488,27 @@ internal static class CaptureChecks
         Check(mm429, "MyMemory 429 额度上限识别");
 
         // 6. 分段切分约束与 SettingsStore 读写迁移
-        var chunks = TranslationService.SplitChunks("Line1\nLine2\nLine3\nLine4", maxChars: 11, maxUtf8Bytes: 20);
-        Check(chunks.Count == 2 && string.Join("\n", chunks) == "Line1\nLine2\nLine3\nLine4", "长文本按行分段保留换行");
+        const string lines = "Line1\nLine2\nLine3\nLine4";
+        var chunks = TranslationService.SplitChunks(lines, maxChars: 11, maxUtf8Bytes: 20).ToArray();
+        Check(chunks.Length == 2 && lines[chunks[0]] == "Line1\nLine2" && lines[chunks[1]] == "Line3\nLine4", "优先按行分段");
+        using var echo = new TranslationService(new EchoTranslation());
+        foreach (var sample in new[]
+        {
+            new string('a', 421), new string('a', 420) + "\n\nB",
+            new string('a', 420) + "\n \n" + new string('b', 420),
+            "  \r\n" + new string('中', 146) + "😀\r\n\t\r\n尾行  \n",
+            new string('a', 419) + "😀 word boundary " + new string('b', 420)
+        })
+            Check(await echo.Translate(mmOpts, sample, "简体中文", null, CancellationToken.None) == sample, "分段改变了原文边界或换行");
+        try
+        {
+            await echo.Translate(mmOpts, "A\uD800B", "简体中文", null, CancellationToken.None);
+            throw new Exception("不完整的代理对被当作有效原文");
+        }
+        catch (FormatException ex) when (ex.Message.Contains("不完整的字符"))
+        {
+        }
+        Console.WriteLine("通过：长行、空白行、CRLF、UTF-8 字节上限和代理对分段回归。");
 
         var tmpDir = Path.Combine(Path.GetTempPath(), "yxrl-tr-settings-" + Guid.NewGuid().ToString("N"));
         try
@@ -507,6 +526,23 @@ internal static class CaptureChecks
             legacyStore.Load();
             Check(legacyStore.ReadError is null && legacyStore.Current.Translation.ResolvedProvider == TranslationOptions.ProviderOpenAi, "旧配置含地址时应迁移为 openai");
 
+            var saved = legacyStore.Current.Translation;
+            var draft = new TranslationOptions("https://example.invalid/v1?key=unsafe-draft", "draft", "英文", TranslationOptions.ProviderBing);
+            legacyStore.Save(legacyStore.Current with { Translation = draft });
+            reload = new SettingsStore(tmpDir);
+            reload.Load();
+            Check(reload.ReadError is null && reload.Current.Translation == (saved with { Provider = "bing", TargetLanguage = "英文" }) &&
+                reload.Current.Translation == legacyStore.Current.Translation && !File.ReadAllText(store.FilePath).Contains("unsafe-draft"),
+                "切换免费翻译应保留上次合法地址和模型，不能保存隐藏草稿");
+
+            File.WriteAllText(store.FilePath, """{"translation":{"provider":"google","BaseUrl":"https://example.invalid/?key=unsafe-legacy","model":"draft","future":1}}""");
+            reload = new SettingsStore(tmpDir);
+            reload.Load();
+            Check(reload.ReadError is null && reload.Current.Translation.BaseUrl == "" && reload.Current.Translation.Model == "", "旧免费配置应隔离非法地址");
+            reload.Save(reload.Current);
+            string sanitized = File.ReadAllText(store.FilePath);
+            Check(!sanitized.Contains("unsafe-legacy") && (int?)JsonNode.Parse(sanitized)?["translation"]?["future"] == 1, "保存后应清理旧地址并保留扩展字段");
+
             File.WriteAllText(store.FilePath, """{"schemaVersion":1,"translation":{"baseUrl":"","model":"","targetLanguage":"简体中文"}}""");
             var emptyLegacy = new SettingsStore(tmpDir);
             emptyLegacy.Load();
@@ -516,6 +552,18 @@ internal static class CaptureChecks
         {
             if (Directory.Exists(tmpDir))
                 Directory.Delete(tmpDir, true);
+        }
+    }
+
+    private sealed class EchoTranslation : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            string text = Uri.UnescapeDataString(request.RequestUri!.Query.Split('&')[0]["?q=".Length..]);
+            Check(!string.IsNullOrWhiteSpace(text) && text.Length <= 420 && Encoding.UTF8.GetByteCount(text) <= 440,
+                "发送了空白或超限的 MyMemory 请求");
+            var payload = JsonSerializer.Serialize(new { responseData = new { translatedText = text }, responseStatus = 200 });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(payload) });
         }
     }
 

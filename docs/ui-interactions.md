@@ -8,6 +8,8 @@
 
 ![桌面贴图](prototype/screens/13-image-pin.png)
 
+点击「重新提取」可在本机恢复识别原文并清空旧译文。核对后再点击「翻译」或按 `Ctrl+Enter` 发送。录屏中或暂停时，`Ctrl+4` 只提示先结束录屏。
+
 ![原文校对与翻译面板](prototype/screens/14-capture-text.png)
 
 ![截图与录屏设置](prototype/screens/15-capture-settings.png)

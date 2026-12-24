@@ -26,7 +26,7 @@ internal sealed class CaptureTools : IDisposable
     private string RecordingsFolder => Path.Combine(settings.DirectoryPath, "RecordingRecovery");
     public ShotHotkeys Hotkeys { get; }
     public OcrReader Ocr { get; }
-    public TranslationService Translator { get; }
+    private readonly TranslationService translator;
     public CaptureOptions Options => settings.Current.Capture;
     public TranslationOptions Translation => settings.Current.Translation;
     public Action OpenSettings { get; }
@@ -37,11 +37,25 @@ internal sealed class CaptureTools : IDisposable
     {
         this.settings = settings;
         OpenSettings = openSettings;
-        Translator = new(translationHandler);
+        translator = new(translationHandler);
         Ocr = new(settings.DirectoryPath);
         recognitionModels = new(settings.DirectoryPath);
         Hotkeys = new(Invoke);
         Hotkeys.Apply(Options, false);
+    }
+
+    public Task<string> Translate(TranslationOptions options, string text, string target, CancellationToken token, string? editedSecret = null)
+    {
+        if (settings.ReadError is not null)
+            throw new IOException("配置读取失败，已暂停翻译。请修复配置后重启，仍可在本机提取文字。");
+
+        string? key = null;
+        if (options.UsesCustomEndpoint)
+        {
+            var endpoint = options.Endpoint() ?? throw new FormatException("请在翻译设置中填写 API 基础地址和模型名，或切换为免费翻译服务。");
+            key = editedSecret ?? TranslationCredential.Read(endpoint);
+        }
+        return translator.Translate(options, text, target, key, token);
     }
 
     private void Show(Window window)
@@ -89,7 +103,9 @@ internal sealed class CaptureTools : IDisposable
                 case ShotAction.Record:
                     if (recorder is not null)
                     {
-                        if (recorder.IsRecordingActive)
+                        if (action == ShotAction.QuickOcr)
+                            recorder.NotifyQuickOcrUnavailable();
+                        else if (recorder.IsRecordingActive)
                             recorder.TogglePauseFromHotkey();
                         else
                             recorder.Activate();
@@ -494,7 +510,7 @@ internal sealed class CaptureTools : IDisposable
         PreserveRecordings();
         foreach (var win in windows.ToArray()) win.Close();
         Ocr.Dispose();
-        Translator.Dispose();
+        translator.Dispose();
     }
 
     public void PreserveRecordings()

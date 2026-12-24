@@ -54,7 +54,6 @@ internal sealed class SettingsStore(string directory, LoginStartup? startup = nu
     {
         try
         {
-            if (!File.Exists(FilePath)) return;
             var doc = JsonNode.Parse(File.ReadAllText(FilePath))?.AsObject() ?? throw new JsonException("空文件");
             if ((doc["schemaVersion"]?.GetValue<int>() ?? 1) != 1) throw new JsonException("无法读取此版本的配置");
             var ck = doc["clock"]; var cal = doc["calendar"]; var range = cal?["weekRange"];
@@ -85,9 +84,20 @@ internal sealed class SettingsStore(string directory, LoginStartup? startup = nu
                 capture = PreserveShortcutBindings(capture, shortcuts);
             var translation = doc["translation"]?.Deserialize<Capture.TranslationOptions>(Json) ?? new();
             capture.Validate(); translation.Validate();
+            if (!translation.UsesCustomEndpoint)
+            {
+                // Older versions could persist an unchecked, hidden endpoint under a free provider.
+                try { _ = translation.Endpoint(); }
+                catch (FormatException) { translation = translation with { BaseUrl = "", Model = "" }; }
+            }
             Current = new(clock, calendar, city, Bool(doc["weather"], "directConnection", false))
             { AutoStart = Bool(doc["general"], "autoStart", false), Capture = capture, Translation = translation, Breaks = breaks };
             original = doc;
+            ReadError = null;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // First run has no settings file. Other read failures must block translation.
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException)
         {
@@ -130,6 +140,11 @@ internal sealed class SettingsStore(string directory, LoginStartup? startup = nu
         ValidateCalendar(next.Calendar);
         ValidateBreaks(next.Breaks);
         next.Capture.Validate(); next.Translation.Validate();
+        if (!next.Translation.UsesCustomEndpoint)
+        {
+            var saved = Current.Translation;
+            next = next with { Translation = next.Translation with { BaseUrl = saved.BaseUrl, Model = saved.Model } };
+        }
         var doc = (JsonObject)original.DeepClone();
         JsonObject Section(string name) => (JsonObject)(doc[name] ??= new JsonObject());
         doc["schemaVersion"] = 1;
@@ -157,6 +172,9 @@ internal sealed class SettingsStore(string directory, LoginStartup? startup = nu
         capture["recording"] = JsonSerializer.SerializeToNode(next.Capture.Recording, Json);
         capture["longShot"] = JsonSerializer.SerializeToNode(next.Capture.LongShot, Json);
         var translation = Section("translation");
+        foreach (var name in translation.Select(pair => pair.Key).Where(name =>
+            name.Equals("baseUrl", StringComparison.OrdinalIgnoreCase) || name.Equals("model", StringComparison.OrdinalIgnoreCase)).ToArray())
+            translation.Remove(name);
         translation["provider"] = next.Translation.ResolvedProvider;
         translation["baseUrl"] = next.Translation.BaseUrl;
         translation["model"] = next.Translation.Model;
