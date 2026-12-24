@@ -23,7 +23,7 @@
 
 文档、表格和公式模型在用户点击下载后保存到 `%LOCALAPPDATA%\Yxrl\recognition`，分别使用 RapidLayout CDLA、SLANet_plus 和 Pix2Text-MFR 1.5。文件按发布版本、大小和 SHA-256 校验。普通文字 OCR 随包提供。模型下载发起后只读取公开模型文件，截图和识别结果均在本机处理。
 
-`translation.baseUrl` 支持含版本前缀的 HTTP(S) 基础地址，例如 `http://localhost:11434/v1`，也支持以 `/chat/completions` 结尾的完整接口地址。`translation.model` 为服务端模型名，两项默认留空。`translation.targetLanguage` 默认「简体中文」。「翻译」设置页的「测试连接」用表单当前参数翻译示例文本，点击「应用设置」后，翻译面板使用保存的参数。可选 API 密钥按实际接口地址保存在 Windows 当前用户凭据管理器。翻译面板只在用户点击「翻译」时发送校对后的选段或全文。截图、识别文本和译文仅在会话内使用，用户可以主动复制或另存 PNG。
+`translation.provider` 指定翻译接口，可选 `google`（Google 翻译免费接口，空配置默认）、`bing`（微软 Bing 翻译免费接口）、`mymemory`（MyMemory 免费公开接口）与 `openai`（自定义 OpenAI 兼容模型；旧配置若省略 `provider` 但已填写 `baseUrl` 或 `model` 时自动保留 `openai`）。免费接口免密钥即可直接使用；切至 `openai` 时，`translation.baseUrl` 支持含版本前缀的 HTTP(S) 基础地址（例如 `http://localhost:11434/v1`）或以 `/chat/completions` 结尾的完整接口地址，`translation.model` 为服务端模型名，可选 API 密钥按实际接口地址保存在 Windows 当前用户凭据管理器。`translation.targetLanguage` 默认「简体中文」。「翻译」设置页的「测试连接」用表单当前参数翻译示例文本，点击「应用设置」后生效。点击「提取文字」识别完成后自动将原文复制到剪贴板；点击「翻译」或按 `Ctrl+Q` 识别完成后自动发起翻译（也可在文字面板切换服务或选中局部文本后按 `Ctrl+Enter` 重新翻译），仅用户主动发起翻译时才向所选服务发送文本。截图、识别文本和译文仅在会话内使用，用户可以主动复制或另存 PNG。
 
 ## 桌面设置字段
 

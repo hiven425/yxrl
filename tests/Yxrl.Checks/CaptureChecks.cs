@@ -396,6 +396,37 @@ internal static class CaptureChecks
 
     private static async Task CheckTranslation()
     {
+        // 1. 默认与旧配置迁移语义
+        var fresh = new TranslationOptions();
+        fresh.Validate();
+        Check(fresh.ResolvedProvider == TranslationOptions.ProviderGoogle && !fresh.UsesCustomEndpoint, "空配置应默认使用 Google 免费翻译");
+
+        var legacyCustom = new TranslationOptions("http://localhost:4321/custom/v1/", "demo");
+        legacyCustom.Validate();
+        Check(legacyCustom.ResolvedProvider == TranslationOptions.ProviderOpenAi && legacyCustom.UsesCustomEndpoint, "已有地址和模型的旧配置应继续保留 OpenAI 兼容模式");
+
+        var freeWithLeftover = new TranslationOptions("not-a-url", "", "简体中文", TranslationOptions.ProviderBing);
+        freeWithLeftover.Validate();
+        Check(freeWithLeftover.ResolvedProvider == TranslationOptions.ProviderBing && !freeWithLeftover.UsesCustomEndpoint, "免费接口不应受残留自定义地址阻塞");
+
+        // 语言代码映射覆盖全部 17 种预设语言与常见别名
+        foreach (var lang in TranslationOptions.Languages)
+        {
+            Check(!string.IsNullOrWhiteSpace(TranslationOptions.ResolveLanguageCode(lang, TranslationOptions.ProviderGoogle)), $"Google 缺少语言映射: {lang}");
+            Check(!string.IsNullOrWhiteSpace(TranslationOptions.ResolveLanguageCode(lang, TranslationOptions.ProviderBing)), $"Bing 缺少语言映射: {lang}");
+            Check(!string.IsNullOrWhiteSpace(TranslationOptions.ResolveLanguageCode(lang, TranslationOptions.ProviderMyMemory)), $"MyMemory 缺少语言映射: {lang}");
+        }
+        Check(TranslationOptions.ResolveLanguageCode("简体中文", TranslationOptions.ProviderGoogle) == "zh-CN", "Google 简中代码");
+        Check(TranslationOptions.ResolveLanguageCode("简体中文", TranslationOptions.ProviderBing) == "zh-Hans", "Bing 简中代码");
+        Check(TranslationOptions.ResolveLanguageCode("繁體中文", TranslationOptions.ProviderBing) == "zh-Hant", "Bing 繁中代码");
+        Check(TranslationOptions.ResolveLanguageCode("欧洲葡萄牙语", TranslationOptions.ProviderBing) == "pt-pt", "Bing 欧洲葡语代码");
+        Check(TranslationOptions.ResolveLanguageCode("nl", TranslationOptions.ProviderGoogle) == "nl", "ISO 代码透传");
+        bool badLangThrew = false;
+        try { _ = TranslationOptions.ResolveLanguageCode("火星语", TranslationOptions.ProviderGoogle); }
+        catch (FormatException) { badLangThrew = true; }
+        Check(badLangThrew, "未知语言名应给出明确格式提示");
+
+        // 2. OpenAI 兼容接口（保持既有行为）
         var handler = new Stub();
         using var service = new TranslationService(handler);
         var options = new TranslationOptions("http://localhost:4321/custom/v1/", "demo");
@@ -425,6 +456,134 @@ internal static class CaptureChecks
         }
         catch (InvalidDataException)
         {
+        }
+
+        // 3. Google 免费翻译（主接口 clients5 + 429 自动回退 gtx）
+        var googleHandler = new FreeStub();
+        using var googleService = new TranslationService(googleHandler);
+        var googleOpts = new TranslationOptions(Provider: TranslationOptions.ProviderGoogle);
+        var googleReply = await googleService.Translate(googleOpts, "Room B\nFriday 14:30", "简体中文", null, CancellationToken.None);
+        Check(googleReply == "B 会议室\n周五 14:30" && googleHandler.LastHost == "clients5.google.com", "Google 主接口多行翻译");
+        googleHandler.GooglePrimary429 = true;
+        var googleFallback = await googleService.Translate(googleOpts, "Room B\nFriday 14:30", "简体中文", null, CancellationToken.None);
+        Check(googleFallback == "B 会议室\n周五 14:30" && googleHandler.LastHost == "translate.googleapis.com", "Google 429 回退 gtx 接口");
+
+        // 4. 微软 Bing 免费翻译（令牌缓存 + 失效自动重取）
+        var bingOpts = new TranslationOptions(Provider: TranslationOptions.ProviderBing);
+        var bingReply1 = await googleService.Translate(bingOpts, "Project review\nFriday 14:30", "简体中文", null, CancellationToken.None);
+        var bingReply2 = await googleService.Translate(bingOpts, "Room B", "日文", null, CancellationToken.None);
+        Check(bingReply1 == "项目审查\n周五 14:30" && bingReply2 == "会議室 B" && googleHandler.BingPageFetches == 1, "Bing 免费翻译及令牌复用");
+        googleHandler.BingExpireOnce = true;
+        var bingRecovered = await googleService.Translate(bingOpts, "Room B", "简体中文", null, CancellationToken.None);
+        Check(bingRecovered == "B 会议室" && googleHandler.BingPageFetches == 2, "Bing 空响应后应自动刷新会话重试");
+
+        // 5. MyMemory 免费公开接口（含 HTML 实体解码与 429 识别）
+        var mmOpts = new TranslationOptions(Provider: TranslationOptions.ProviderMyMemory);
+        var mmReply = await googleService.Translate(mmOpts, "Design & Review", "简体中文", null, CancellationToken.None);
+        Check(mmReply == "设计&评审" && googleHandler.LastHost == "api.mymemory.translated.net", "MyMemory 免费接口解析与实体解码");
+        googleHandler.MyMemory429 = true;
+        bool mm429 = false;
+        try { await googleService.Translate(mmOpts, "Hello", "简体中文", null, CancellationToken.None); }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.TooManyRequests) { mm429 = true; }
+        Check(mm429, "MyMemory 429 额度上限识别");
+
+        // 6. 分段切分约束与 SettingsStore 读写迁移
+        var chunks = TranslationService.SplitChunks("Line1\nLine2\nLine3\nLine4", maxChars: 11, maxUtf8Bytes: 20);
+        Check(chunks.Count == 2 && string.Join("\n", chunks) == "Line1\nLine2\nLine3\nLine4", "长文本按行分段保留换行");
+
+        var tmpDir = Path.Combine(Path.GetTempPath(), "yxrl-tr-settings-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(tmpDir);
+            var store = new SettingsStore(tmpDir);
+            store.Save(store.Current with { Translation = new TranslationOptions("", "", "英文", TranslationOptions.ProviderBing) });
+            var reload = new SettingsStore(tmpDir);
+            reload.Load();
+            Check(reload.ReadError is null && reload.Current.Translation.ResolvedProvider == TranslationOptions.ProviderBing && reload.Current.Translation.TargetLanguage == "英文", "SettingsStore 应持久化 translation.provider");
+
+            // 旧版 JSON 不含 provider：有 baseUrl 时保底 openai，空配置时切至 google
+            File.WriteAllText(store.FilePath, """{"schemaVersion":1,"translation":{"baseUrl":"http://localhost:11434/v1","model":"qwen2.5:7b","targetLanguage":"简体中文"}}""");
+            var legacyStore = new SettingsStore(tmpDir);
+            legacyStore.Load();
+            Check(legacyStore.ReadError is null && legacyStore.Current.Translation.ResolvedProvider == TranslationOptions.ProviderOpenAi, "旧配置含地址时应迁移为 openai");
+
+            File.WriteAllText(store.FilePath, """{"schemaVersion":1,"translation":{"baseUrl":"","model":"","targetLanguage":"简体中文"}}""");
+            var emptyLegacy = new SettingsStore(tmpDir);
+            emptyLegacy.Load();
+            Check(emptyLegacy.ReadError is null && emptyLegacy.Current.Translation.ResolvedProvider == TranslationOptions.ProviderGoogle, "旧空配置应迁移为 google 免费翻译");
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir))
+                Directory.Delete(tmpDir, true);
+        }
+    }
+
+    private sealed class FreeStub : HttpMessageHandler
+    {
+        public string? LastHost;
+        public bool GooglePrimary429, BingExpireOnce, MyMemory429;
+        public int BingPageFetches;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var uri = request.RequestUri!;
+            LastHost = uri.Host;
+            if (uri.Host == "clients5.google.com")
+            {
+                if (GooglePrimary429)
+                    return new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                var form = await request.Content!.ReadAsStringAsync(token);
+                Check(uri.Query.Contains("tl=zh-CN") && form.StartsWith("q="), "Google clients5 参数格式");
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""["B 会议室\n周五 14:30","en"]""", Encoding.UTF8, "application/json")
+                };
+            }
+            if (uri.Host == "translate.googleapis.com")
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""[[["B 会议室\n","Room B\n",null,null,1],["周五 14:30","Friday 14:30",null,null,1]],null,"en"]""", Encoding.UTF8, "application/json")
+                };
+            }
+            if (uri.Host == "www.bing.com" && uri.AbsolutePath == "/translator")
+            {
+                BingPageFetches++;
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    RequestMessage = request,
+                    Content = new StringContent("""<script>var IG:"TESTIG123";var params_AbusePreventionHelper = [1798099075722,"tok_secret_value",3600000];</script><div data-iid="translator.5023"></div>""", Encoding.UTF8, "text/html")
+                };
+            }
+            if (uri.Host == "www.bing.com" && uri.AbsolutePath == "/ttranslatev3")
+            {
+                if (BingExpireOnce)
+                {
+                    BingExpireOnce = false;
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("", Encoding.UTF8, "application/json") };
+                }
+                var body = await request.Content!.ReadAsStringAsync(token);
+                string reply = body.Contains("to=ja") ? "会議室 B" : body.Contains("Project") ? "项目审查\\n周五 14:30" : "B 会议室";
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent($"[{{\"translations\":[{{\"text\":\"{reply}\"}}]}}]", Encoding.UTF8, "application/json")
+                };
+            }
+            if (uri.Host == "api.mymemory.translated.net")
+            {
+                if (MyMemory429)
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"responseData":{"translatedText":""},"responseStatus":429,"responseDetails":"LIMIT"}""", Encoding.UTF8, "application/json")
+                    };
+                Check(uri.Query.Contains("langpair=en|zh-CN") || uri.Query.Contains("langpair=en%7Czh-CN"), "MyMemory langpair 参数");
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"responseData":{"translatedText":"设计&amp;评审"},"responseStatus":200}""", Encoding.UTF8, "application/json")
+                };
+            }
+            throw new InvalidOperationException("未预期的测试请求: " + uri);
         }
     }
 

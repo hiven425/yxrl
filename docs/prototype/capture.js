@@ -89,10 +89,33 @@ const CapturePreview = (function createPreview() {
   ];
   const languages = ["简体中文", "繁體中文", "英文", "日文", "韩文", "法文", "德文", "西班牙语", "欧洲葡萄牙语", "印度尼西亚语", "马来语", "意大利语", "俄语", "泰语", "越南语", "阿拉伯语", "土耳其语"];
   const languageOptions = languages.map(name => `<option value="${name}"></option>`).join("");
+  const providers = {
+    google: {
+      name: "Google 翻译（免费）",
+      hint: "免密钥直接使用，自动识别源语言并保留多行；若直连受限，可切换微软 Bing 翻译或检查系统代理。",
+    },
+    bing: {
+      name: "微软 Bing 翻译（免费）",
+      hint: "免密钥直接使用，自动识别源语言并保留多行，通常无需额外代理即可直连。",
+    },
+    mymemory: {
+      name: "MyMemory（免费公开接口）",
+      hint: "免密钥公开 REST 接口，匿名每日限额约 5,000 字符，适合短句与轻量查词。",
+    },
+    openai: {
+      name: "自定义模型（OpenAI 兼容）",
+      hint: "兼容 OpenAI Chat Completions 接口，支持本机 Ollama 与各类大模型，API 密钥保存在 Windows 凭据管理器。",
+    },
+  };
+  const providerOptions = (selected) =>
+    Object.entries(providers)
+      .map(([id, info]) => `<option value="${id}"${id === selected ? " selected" : ""}>${info.name}</option>`)
+      .join("");
   const recognitionKinds = ["document", "table", "formula"];
   const installed = new Set();
   let keys,
     enabled,
+    provider,
     endpoint,
     model,
     language,
@@ -125,10 +148,11 @@ const CapturePreview = (function createPreview() {
     pins.clear();
     keys = { ...defaults };
     enabled = true;
+    provider = "google";
     endpoint = "";
     model = "";
     language = "简体中文";
-    apiStatus = { tone: "muted", text: "空配置下也可使用截图、贴图和离线识别" };
+    apiStatus = { tone: "muted", text: "默认使用 Google 免费翻译，免密钥即可直接使用" };
     recPrefs = {
       hw: false,
       closeAfter: false,
@@ -188,10 +212,15 @@ const CapturePreview = (function createPreview() {
     );
   }
   function translationSettings() {
+    const info = providers[provider] || providers.google;
+    const isCustom = provider === "openai";
+    const customFields = isCustom
+      ? `<div class="shot-custom-api"><div class="shot-group-head shot-custom-head"><strong>自定义模型参数</strong><div class="shot-preset-chips">${button("preset-ollama", "填充 Ollama 本机默认参数", "Ollama 本机", "shot-btn secondary shot-preset-chip")}${button("preset-openai", "填充 OpenAI 官方模板", "OpenAI", "shot-btn secondary shot-preset-chip")}</div></div><div class="shot-api-grid"><label class="field span-2">API 基础地址<input id="shot-url" placeholder="http://localhost:11434/v1" value="${e(endpoint)}"></label><label class="field span-2">模型名<input id="shot-model" placeholder="qwen2.5:7b" value="${e(model)}"></label><label class="field span-2">API 密钥（可选）<input type="password" autocomplete="off" placeholder="原型使用演示样例，桌面版存本机凭据" disabled></label></div></div>`
+      : "";
     return settingsFrame(
       "翻译",
       "translationSettings",
-      `<section class="option-group"><div class="shot-group-head"><div><h3>翻译服务</h3><small class="shot-status">兼容 OpenAI Chat Completions 接口，密钥保存在 Windows 凭据管理器。</small></div><div class="shot-preset-chips">${button("preset-ollama", "填充 Ollama 本机默认参数", "Ollama 本机", "shot-btn secondary shot-preset-chip")}${button("preset-openai", "填充 OpenAI 官方模板", "OpenAI", "shot-btn secondary shot-preset-chip")}</div></div><div class="shot-api-grid"><label class="field span-2">API 基础地址<input id="shot-url" placeholder="http://localhost:11434/v1" value="${e(endpoint)}"></label><label class="field">模型名<input id="shot-model" placeholder="qwen2.5:7b" value="${e(model)}"></label><label class="field">默认目标语言<input id="shot-default-lang" list="shot-default-lang-options" placeholder="简体中文" value="${e(language)}"><datalist id="shot-default-lang-options">${languageOptions}</datalist></label><label class="field span-2">API 密钥（可选）<input type="password" autocomplete="off" placeholder="原型使用演示样例，桌面版存本机凭据" disabled></label></div><div class="shot-api-test-row">${button("test-api", "测试连接", "测试连接", "shot-btn secondary")}<span class="shot-api-status" data-tone="${apiStatus.tone}">${e(apiStatus.text)}</span></div></section>`,
+      `<section class="option-group"><div class="shot-group-head"><div><h3>翻译服务</h3><small class="shot-status">支持免密钥的免费翻译接口与自定义 OpenAI 兼容模型；仅主动点击翻译或截图翻译时发送选定文本。</small></div></div><div class="shot-api-grid"><label class="field">翻译接口<select id="shot-provider">${providerOptions(provider)}</select></label><label class="field">默认目标语言<input id="shot-default-lang" list="shot-default-lang-options" placeholder="简体中文" value="${e(language)}"><datalist id="shot-default-lang-options">${languageOptions}</datalist></label></div><div class="shot-ocr-banner"><i aria-hidden="true"></i><span>${e(info.name)}：${e(info.hint)}</span></div>${customFields}<div class="shot-api-test-row">${button("test-api", "测试连接", "测试连接", "shot-btn secondary")}<span class="shot-api-status" data-tone="${apiStatus.tone}">${e(apiStatus.text)}</span></div></section>`,
     );
   }
   function shortcutSettings() {
@@ -1087,8 +1116,8 @@ const CapturePreview = (function createPreview() {
     const id = ++textPanelId;
     const layoutBar = shot
       ? `<div class="shot-layout-bar"><div class="shot-layout-left"><span class="shot-bar-label">排版</span><select class="shot-para" aria-label="段落模式"><option value="smart">智能分段</option><option value="merge">合并换行</option><option value="keep">保留换行</option></select><select class="shot-punct" aria-label="标点转换"><option value="keep">原标点</option><option value="cjk">中文标点</option><option value="en">英文标点</option></select><label class="shot-inline-opt"><input type="checkbox" class="shot-nospace">去空格</label><span class="shot-sep" aria-hidden="true"></span><span class="shot-bar-label">字号</span><div class="segments shot-size-seg" role="group" aria-label="字号"><button type="button" data-font-size="small" aria-pressed="false">小</button><button type="button" data-font-size="medium" aria-pressed="true">中</button><button type="button" data-font-size="large" aria-pressed="false">大</button></div></div><div class="shot-layout-right"><label class="shot-pill-toggle"><input type="checkbox" class="shot-show-orig" checked><span>原图</span></label><label class="shot-pill-toggle"><input type="checkbox" class="shot-panel-pin"><span>置顶</span></label></div></div>`
-      : `<div class="shot-layout-bar"><div class="shot-layout-left"><span class="shot-bar-label">粘贴或输入文本，使用已配置的模型接口进行翻译</span></div><div class="shot-layout-right"><label class="shot-pill-toggle"><input type="checkbox" class="shot-panel-pin"><span>置顶</span></label></div></div>`;
-    view.innerHTML = `<header><b>${shot ? "截图提取与翻译" : "粘贴文字翻译"}</b>${button("close-panel", "关闭文字面板", glyphs.close, "shot-btn shot-tool-icon")}</header>${layoutBar}<div class="shot-columns">${shot ? '<div class="shot-original"><div class="shot-col-head"><div class="shot-col-title"><h3>识别原图</h3><span class="shot-count-pill shot-ocr-count"></span></div></div><div class="shot-original-stage"><img alt="识别原图"><canvas></canvas></div><small class="shot-pane-hint">点选或拖框文字块可同步右侧选区</small></div>' : ""}<div class="shot-fields"><div class="shot-col-head"><div class="shot-col-title"><label for="shot-source-area-${id}">${shot ? "识别与校对原文" : "原文"}</label><span class="shot-count-pill shot-src-count"></span></div><div class="shot-col-actions">${button("copy-text", "复制原文", "复制原文", "shot-btn secondary")}</div></div><textarea id="shot-source-area-${id}" class="shot-source size-medium" rows="4" placeholder="在此校对或输入需要翻译的内容"></textarea><div class="shot-translate-bridge"><label class="shot-bridge-lang"><span>目标语言</span><input class="shot-language" list="shot-lang-presets-${id}" value="${e(language)}"></label><datalist id="shot-lang-presets-${id}">${languageOptions}</datalist>${button("send", "翻译", "翻译", "shot-btn primary")}</div><div class="shot-col-head"><div class="shot-col-title"><label for="shot-result-area-${id}">译文</label><span class="shot-count-pill shot-dst-count"></span></div><div class="shot-col-actions">${button("copy-result", "复制译文", "复制译文", "shot-btn secondary")}</div></div><textarea id="shot-result-area-${id}" class="shot-result size-medium" rows="3" readonly placeholder="选择目标语言后点击「翻译」，优先翻译当前选中内容"></textarea></div></div><footer class="shot-panel-footer"><div class="shot-status-wrap"><i class="shot-status-dot" data-state="muted" aria-hidden="true"></i><small role="status" class="shot-status"></small></div><div class="shot-footer-right">${shot ? '<label class="shot-inline-opt"><input type="checkbox" class="shot-copy-close">复制全部后关闭</label>' : ""}<span class="shot-esc-hint">Ctrl+Enter 翻译 · Esc 关闭</span></div></footer>`;
+      : `<div class="shot-layout-bar"><div class="shot-layout-left"><span class="shot-bar-label">粘贴或输入文本，可直接使用免费翻译接口或已配置的自定义模型</span></div><div class="shot-layout-right"><label class="shot-pill-toggle"><input type="checkbox" class="shot-panel-pin"><span>置顶</span></label></div></div>`;
+    view.innerHTML = `<header><b>${shot ? (translate ? "截图翻译" : "提取文字") : "粘贴文字翻译"}</b>${button("close-panel", "关闭文字面板", glyphs.close, "shot-btn shot-tool-icon")}</header>${layoutBar}<div class="shot-columns">${shot ? '<div class="shot-original"><div class="shot-col-head"><div class="shot-col-title"><h3>识别原图</h3><span class="shot-count-pill shot-ocr-count"></span></div></div><div class="shot-original-stage"><img alt="识别原图"><canvas></canvas></div><small class="shot-pane-hint">点选或拖框文字块可同步右侧选区</small></div>' : ""}<div class="shot-fields"><div class="shot-col-head"><div class="shot-col-title"><label for="shot-source-area-${id}">${shot ? "识别与校对原文" : "原文"}</label><span class="shot-count-pill shot-src-count"></span></div><div class="shot-col-actions">${button("copy-text", "复制原文", "复制原文", "shot-btn secondary")}</div></div><textarea id="shot-source-area-${id}" class="shot-source size-medium" rows="4" placeholder="在此校对或输入需要翻译的内容"></textarea><div class="shot-translate-bridge"><label class="shot-bridge-provider"><span>服务</span><select class="shot-panel-provider" aria-label="翻译服务">${providerOptions(provider)}</select></label><label class="shot-bridge-lang"><span>目标语言</span><input class="shot-language" list="shot-lang-presets-${id}" value="${e(language)}"></label><datalist id="shot-lang-presets-${id}">${languageOptions}</datalist>${button("send", "翻译", "翻译", "shot-btn primary")}</div><div class="shot-col-head"><div class="shot-col-title"><label for="shot-result-area-${id}">译文</label><span class="shot-count-pill shot-dst-count"></span></div><div class="shot-col-actions">${button("copy-result", "复制译文", "复制译文", "shot-btn secondary")}</div></div><textarea id="shot-result-area-${id}" class="shot-result size-medium" rows="3" readonly placeholder="选择翻译服务与目标语言后点击「翻译」，优先翻译当前选中内容"></textarea></div></div><footer class="shot-panel-footer"><div class="shot-status-wrap"><i class="shot-status-dot" data-state="muted" aria-hidden="true"></i><small role="status" class="shot-status"></small></div><div class="shot-footer-right">${shot ? '<label class="shot-inline-opt"><input type="checkbox" class="shot-copy-close">复制全部后关闭</label>' : ""}<span class="shot-esc-hint">Ctrl+Enter 翻译 · Esc 关闭</span></div></footer>`;
 
     const srcArea = view.querySelector(".shot-source");
     const dstArea = view.querySelector(".shot-result");
@@ -1222,12 +1251,24 @@ const CapturePreview = (function createPreview() {
       }
     });
     updateCounts();
-    view.setStatus(
-      shot && !shot.words.length ? "演示选区中没有文字" : shot ? `识别完成（${shot.words.length} 处）· 离线图文选区联动` : "请输入或粘贴需要翻译的文字",
-      shot && !shot.words.length ? "muted" : "positive",
-    );
     enablePanelMove(view);
-    view.querySelector(translate ? ".shot-language" : ".shot-source").focus();
+    if (shot && !shot.words.length) {
+      view.setStatus("演示选区中没有文字", "muted");
+      srcArea.focus();
+    } else if (shot && translate) {
+      execute("send", view.querySelector('[data-shot="send"]'));
+      view.querySelector(".shot-language").focus();
+    } else if (shot) {
+      if (srcArea.value) {
+        clipboard = srcArea.value;
+        navigator.clipboard?.writeText(srcArea.value).catch(() => {});
+      }
+      view.setStatus(`识别完成（${shot.words.length} 处），已自动复制到剪贴板`, "positive");
+      srcArea.focus();
+    } else {
+      view.setStatus("请输入或粘贴需要翻译的文字", "muted");
+      srcArea.focus();
+    }
   }
   function openRecognitionMenu(from) {
     menu?.remove();
@@ -2156,6 +2197,7 @@ const CapturePreview = (function createPreview() {
     if (id === "translation-settings") { go("translationSettings"); return; }
     if (id === "shortcut-settings") { go("shortcutSettings"); return; }
     if (id === "preset-ollama" || id === "preset-openai") {
+      provider = "openai";
       if (id === "preset-ollama") {
         endpoint = "http://localhost:11434/v1";
         if (!model || model === "qwen2.5:7b" || model === "gpt-4o-mini") model = "qwen2.5:7b";
@@ -2168,6 +2210,12 @@ const CapturePreview = (function createPreview() {
       return;
     }
     if (id === "test-api") {
+      if (provider !== "openai") {
+        const info = providers[provider] || providers.google;
+        apiStatus = { tone: "positive", text: `离线原型已选定「${info.name}」，桌面版将发起真实连调` };
+        go("translationSettings");
+        return announce(apiStatus.text);
+      }
       const ok = !!(endpoint && model);
       apiStatus = ok
         ? { tone: "positive", text: "离线原型已校验地址与模型格式，桌面版支持真实连调" }
@@ -2261,6 +2309,8 @@ const CapturePreview = (function createPreview() {
         return;
       }
       language = targetPanel.querySelector(".shot-language").value.trim();
+      const activeProvider = targetPanel.querySelector(".shot-panel-provider")?.value || provider;
+      const providerName = (providers[activeProvider] || providers.google).name;
       const map = new Map(samples.flatMap(([a, b]) => [[a, b], [b, a]]));
       const english = /^(en|english|英语|英文)/i.test(language),
         chinese = /^(zh|简体中文|中文|汉语)/i.test(language);
@@ -2275,7 +2325,7 @@ const CapturePreview = (function createPreview() {
       const copyDstBtn = targetPanel.querySelector('[data-shot="copy-result"]');
       if (dstCount) { dstCount.textContent = `${dstArea.value.length} 字`; dstCount.hidden = !dstArea.value.length; }
       if (copyDstBtn) copyDstBtn.disabled = !dstArea.value.length;
-      const msg = match ? "翻译完成（离线演示译文）" : "离线原型仅提供示例句译文，桌面版可翻译自定义原文";
+      const msg = match ? `翻译完成（${providerName} · 离线演示）` : "离线原型仅提供示例句译文，桌面版可翻译自定义原文";
       targetPanel.setStatus ? targetPanel.setStatus(msg, match ? "positive" : "muted") : (targetPanel.querySelector(".shot-status").textContent = msg);
       return;
     }
@@ -2596,6 +2646,11 @@ const CapturePreview = (function createPreview() {
         enabled = el.checked;
         const grp = document.querySelector(".shot-shortcuts-group");
         if (grp) grp.dataset.enabled = String(enabled);
+      }
+      if (el.id === "shot-provider") {
+        provider = el.value;
+        apiStatus = { tone: "muted", text: `已切换至「${(providers[provider] || providers.google).name}」，可点击「测试连接」验证` };
+        go("translationSettings");
       }
       if (el.id === "shot-url") endpoint = el.value;
       if (el.id === "shot-model") model = el.value;

@@ -201,7 +201,8 @@ internal sealed class TextToolWindow : Window
     }
 
     private readonly TextBox source = Editor("原文"), result = Editor("译文");
-    private readonly ComboBox language = new() { IsEditable = true, MinWidth = 112, MinHeight = 30, Margin = new Thickness(0, 0, 8, 0) };
+    private readonly ComboBox provider = new() { MinWidth = 128, MinHeight = 30, Margin = new Thickness(0, 2, 8, 2) };
+    private readonly ComboBox language = new() { IsEditable = true, MinWidth = 104, MinHeight = 30, Margin = new Thickness(0, 2, 8, 2) };
     private readonly ComboBox paragraphMode = new() { MinWidth = 98, MinHeight = 28, Padding = new Thickness(8, 3, 24, 3), Margin = new Thickness(0, 0, 6, 0) };
     private readonly ComboBox punctuationMode = new() { MinWidth = 90, MinHeight = 28, Padding = new Thickness(8, 3, 24, 3), Margin = new Thickness(0, 0, 8, 0) };
     private readonly CheckBox removeSpaces = new() { Content = "去空格", Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -213,7 +214,7 @@ internal sealed class TextToolWindow : Window
     private readonly Border leftBadgePill = PillBorder(), sourceBadgePill = PillBorder(), resultBadgePill = PillBorder();
     private readonly TextBlock resultPlaceholder = new()
     {
-        Text = "选择目标语言后点击「翻译」，优先翻译当前选中内容",
+        Text = "选择翻译服务与目标语言后点击「翻译」，优先翻译当前选中内容",
         FontSize = 13,
         TextWrapping = TextWrapping.Wrap,
         Margin = new Thickness(11, 8, 11, 8),
@@ -231,7 +232,7 @@ internal sealed class TextToolWindow : Window
     private OcrDocument? document;
     private IReadOnlyList<OcrSpan> currentSpans = [];
     private string formattedText = "";
-    private bool busy, syncingSelection, micaEnabled, closed;
+    private bool busy, syncingSelection, micaEnabled, closed, providerManuallySelected;
     private int selectedLineCount;
     internal bool FromCapture => ocrInput is not null;
     internal bool IsPinned => pinTopmost.IsChecked == true;
@@ -242,7 +243,7 @@ internal sealed class TextToolWindow : Window
         preferTranslation = translation;
         Title = image is null ? "YXRL 粘贴文字翻译" : translation ? "YXRL 截图翻译" : "YXRL 提取文字";
         if (Theme.AppIcon is { } appIcon) Icon = appIcon;
-        Width = image is null ? 560 : 900;
+        Width = image is null ? 620 : 940;
         Height = image is null ? 540 : 600;
         MinWidth = 420;
         MinHeight = 420;
@@ -324,7 +325,7 @@ internal sealed class TextToolWindow : Window
         {
             leftControls.Children.Add(new TextBlock
             {
-                Text = "粘贴或输入文本，使用已配置的模型接口进行翻译",
+                Text = "粘贴或输入文本，可直接使用免费翻译接口或已配置的自定义模型",
                 FontSize = 12.5,
                 VerticalAlignment = VerticalAlignment.Center
             });
@@ -429,6 +430,11 @@ internal sealed class TextToolWindow : Window
         rightGrid.Children.Add(srcPane);
 
         // Row 1: Translation bridge strip
+        foreach (var item in TranslationOptions.Providers)
+            provider.Items.Add(new ComboBoxItem { Content = item.DisplayName, Tag = item.Id });
+        SelectProvider(tools.Translation.ResolvedProvider);
+        AutomationProperties.SetName(provider, "翻译服务");
+
         foreach (var preset in TranslationOptions.Languages)
             language.Items.Add(preset);
         language.Text = tools.Translation.TargetLanguage;
@@ -439,7 +445,7 @@ internal sealed class TextToolWindow : Window
                 CancelTranslation();
             else
                 _ = Translate();
-        }, primary: true, margin: new Thickness(0));
+        }, primary: true, margin: new Thickness(0, 2, 0, 2));
         translate.Padding = new Thickness(16, 4, 16, 4);
         translate.MinHeight = 30;
         var openSettings = CompactActionButton("翻译设置", tools.OpenSettings, margin: new Thickness(8, 0, 0, 0));
@@ -448,6 +454,8 @@ internal sealed class TextToolWindow : Window
         DockPanel.SetDock(openSettings, Dock.Right);
         bridgeDock.Children.Add(openSettings);
         var bridgeLeft = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        bridgeLeft.Children.Add(MutedLabel("服务"));
+        bridgeLeft.Children.Add(provider);
         bridgeLeft.Children.Add(MutedLabel("目标语言"));
         bridgeLeft.Children.Add(language);
         bridgeLeft.Children.Add(translate);
@@ -514,6 +522,12 @@ internal sealed class TextToolWindow : Window
         paragraphMode.SelectionChanged += (_, _) => ReformatFromCache();
         punctuationMode.SelectionChanged += (_, _) => ReformatFromCache();
         removeSpaces.Click += (_, _) => ReformatFromCache();
+        provider.SelectionChanged += (_, _) => providerManuallySelected = true;
+        Activated += (_, _) =>
+        {
+            if (!providerManuallySelected && !busy)
+                SelectProvider(tools.Translation.ResolvedProvider);
+        };
         showOriginal.Click += (_, _) => LayoutColumns();
         pinTopmost.Click += (_, _) => Topmost = pinTopmost.IsChecked == true;
         source.TextChanged += (_, _) =>
@@ -555,7 +569,7 @@ internal sealed class TextToolWindow : Window
             }
             if (e.Key == Key.Escape)
             {
-                if (language.IsDropDownOpen || paragraphMode.IsDropDownOpen || punctuationMode.IsDropDownOpen)
+                if (provider.IsDropDownOpen || language.IsDropDownOpen || paragraphMode.IsDropDownOpen || punctuationMode.IsDropDownOpen)
                     return;
                 if (translateCts is not null)
                     CancelTranslation();
@@ -832,10 +846,39 @@ internal sealed class TextToolWindow : Window
         }
     }
 
+    private string SelectedProviderId => (provider.SelectedItem as ComboBoxItem)?.Tag as string ?? tools.Translation.ResolvedProvider;
+
+    private void SelectProvider(string id)
+    {
+        for (int i = 0; i < provider.Items.Count; i++)
+        {
+            if (provider.Items[i] is ComboBoxItem item && Equals(item.Tag, id))
+            {
+                provider.SelectedIndex = i;
+                return;
+            }
+        }
+        provider.SelectedIndex = 0;
+    }
+
+    private static bool TryCopyClipboard(string text)
+    {
+        try
+        {
+            Clipboard.SetText(text);
+            return true;
+        }
+        catch (ExternalException)
+        {
+            return false;
+        }
+    }
+
     private void SetBusy(bool value, string message, string dotBrushKey = "Accent", bool translating = false)
     {
         busy = value;
         recognize.IsEnabled = !value;
+        provider.IsEnabled = !value;
         translate.Content = translating && value ? "取消翻译" : "翻译";
         translate.IsEnabled = !value || translating;
         source.IsReadOnly = value;
@@ -873,16 +916,27 @@ internal sealed class TextToolWindow : Window
             try { source.Text = formatted.Text; }
             finally { syncingSelection = false; }
             result.Clear();
-            string doneMessage = doc.Lines.Count == 0
-                ? "没有识别到文字，可重新框选或手动输入。"
-                : preferTranslation
-                    ? $"识别完成（{doc.Lines.Count} 段），按 Ctrl+Enter 或点击「翻译」"
-                    : $"识别完成（{doc.Lines.Count} 段），可在左图划选或在右侧校对。";
-            SetBusy(false, doneMessage, doc.Lines.Count == 0 ? "Muted" : "Positive");
-            if (preferTranslation && doc.Lines.Count > 0)
-                translate.Focus();
-            else
+            if (doc.Lines.Count == 0 || string.IsNullOrWhiteSpace(formatted.Text))
+            {
+                SetBusy(false, "没有识别到文字，可重新框选或手动输入。", "Muted");
                 source.Focus();
+                return;
+            }
+
+            if (preferTranslation)
+            {
+                SetBusy(false, $"识别完成（{doc.Lines.Count} 段），正在自动翻译…", "Accent");
+                await Translate();
+            }
+            else
+            {
+                bool copied = TryCopyClipboard(formatted.Text);
+                string doneMessage = copied
+                    ? $"识别完成（{doc.Lines.Count} 段），已自动复制到剪贴板。"
+                    : $"识别完成（{doc.Lines.Count} 段），剪贴板占用未能自动复制，请手动复制。";
+                SetBusy(false, doneMessage, copied ? "Positive" : "Danger");
+                source.Focus();
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -906,13 +960,18 @@ internal sealed class TextToolWindow : Window
         SetBusy(true, "正在翻译…", "Accent", translating: true);
         try
         {
-            var options = tools.Translation;
-            var endpoint = options.Endpoint() ?? throw new FormatException("请先打开「翻译设置」，填写 API 基础地址和模型名。");
-            var translated = await tools.Translator.Translate(options, text, language.Text, TranslationCredential.Read(endpoint), token);
+            var options = tools.Translation with { Provider = SelectedProviderId };
+            string? key = null;
+            if (options.UsesCustomEndpoint)
+            {
+                var endpoint = options.Endpoint() ?? throw new FormatException("请先打开「翻译设置」，填写 API 基础地址和模型名，或切换为免费翻译服务。");
+                key = TranslationCredential.Read(endpoint);
+            }
+            var translated = await tools.Translator.Translate(options, text, language.Text, key, token);
             if (!closed && !token.IsCancellationRequested)
             {
                 result.Text = translated;
-                SetBusy(false, "翻译完成。", "Positive");
+                SetBusy(false, $"翻译完成（{TranslationOptions.ProviderInfo(options.ResolvedProvider).DisplayName}）。", "Positive");
             }
         }
         catch (OperationCanceledException) when (cts.IsCancellationRequested)

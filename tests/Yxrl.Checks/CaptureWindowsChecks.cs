@@ -1,6 +1,9 @@
 using System.IO;
 using System.Media;
+using System.Net;
+using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -197,7 +200,10 @@ internal static class CaptureWindowsChecks
             var deadline = DateTime.UtcNow.AddSeconds(45);
             while (DateTime.UtcNow < deadline && !All<TextBox>(words).Any(f => f.Text.Contains("会议")))
                 Pump(80);
+            Pump(60);
             Check(All<TextBox>(words).Any(f => f.Text.Contains("Room", StringComparison.OrdinalIgnoreCase)), "文字窗口没有显示真实识别结果");
+            Check(All<TextBlock>(words).Any(t => t.Text.Contains("已自动复制到剪贴板")), "点击提取文字识别完成后未提示自动复制");
+            Check(Clipboard.ContainsText() && Clipboard.GetText().Contains("Room", StringComparison.OrdinalIgnoreCase), "点击提取文字识别完成后未自动复制原文到剪贴板");
             pin.Close();
             Pump();
             Check(tools.HasClosedPins && tools.RestoreLastPin(), "关闭贴图应可由 Ctrl+3 恢复");
@@ -807,8 +813,10 @@ internal static class CaptureWindowsChecks
             var transPage = Child<TranslationSettingsPage>(settings)!;
             Check(transPage.IsVisible, "设置未定位到翻译页");
             Check(All<TextBlock>(transPage).Any(t => t.Text == "翻译服务") &&
+                All<ComboBox>(transPage).Any(c => AutomationProperties.GetName(c) == "翻译接口") &&
                 All<Button>(transPage).Any(b => Equals(b.Content, "测试连接")),
-                "翻译设置页缺少翻译服务或测试连接按钮");
+                "翻译设置页缺少翻译服务、翻译接口选择或测试连接按钮");
+            transPage.SelectProvider(TranslationOptions.ProviderBing);
 
             Choose("快捷键设置");
             var keyPage = Child<ShortcutSettingsPage>(settings)!;
@@ -830,8 +838,9 @@ internal static class CaptureWindowsChecks
             reopened.Load();
             Check(!reopened.Current.Capture.Enabled && reopened.Current.Capture.Shortcuts.Ocr == "" &&
                 reopened.Current.Capture.Recording.HardwareAcceleration &&
-                reopened.Current.Capture.LongShot == new LongShotPreferences(true, false),
-                "设置未保存停用的快捷键、总开关或录屏与长截图偏好");
+                reopened.Current.Capture.LongShot == new LongShotPreferences(true, false) &&
+                reopened.Current.Translation.ResolvedProvider == TranslationOptions.ProviderBing,
+                "设置未保存停用的快捷键、总开关、翻译接口或录屏与长截图偏好");
             entry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(entry.ContextMenu.Items.OfType<MenuItem>().All(i => i.IsEnabled == (i.Tag is null)), "总开关与月历菜单不一致");
             entry.ContextMenu.IsOpen = false;
@@ -997,12 +1006,43 @@ internal static class CaptureWindowsChecks
 
         var transSettings = new TranslationSettingsPage();
         transSettings.Load(store.Current, tools);
+        Check(transSettings.Translation.ResolvedProvider == TranslationOptions.ProviderGoogle && transSettings.EditedSecret is null,
+            "默认配置加载翻译设置页应选中 Google 免费翻译且不写入凭据");
+        transSettings.SelectProvider(TranslationOptions.ProviderOpenAi);
         var clearCheck = All<CheckBox>(transSettings).Single(c => Equals(c.Content, "删除此地址已保存的密钥"));
         var pwdBox = Child<PasswordBox>(transSettings)!;
         clearCheck.IsChecked = true;
-        Check(!pwdBox.IsEnabled, "勾选删除密钥后应禁用密钥输入框");
+        Check(!pwdBox.IsEnabled && transSettings.EditedSecret == "", "勾选删除密钥后应禁用密钥输入框并标记清空凭据");
         clearCheck.IsChecked = false;
         Check(pwdBox.IsEnabled, "取消勾选删除密钥后应恢复密钥输入框");
+        transSettings.SelectProvider(TranslationOptions.ProviderBing);
+        Check(transSettings.Translation.ResolvedProvider == TranslationOptions.ProviderBing && transSettings.EditedSecret is null,
+            "切回免费接口时不应尝试修改或清空已保存的自定义模型密钥");
+
+        // 5b. 点击「翻译」识别完成后自动发起翻译，无需二次点击
+        var autoStore = new SettingsStore(Path.Combine(store.DirectoryPath, "auto-translate"));
+        autoStore.Save(autoStore.Current with { Capture = Global(), Translation = new TranslationOptions(Provider: TranslationOptions.ProviderGoogle) });
+        var autoStub = new AutoTranslateStub();
+        var autoTools = new CaptureTools(autoStore, () => { }, autoStub);
+        try
+        {
+            Check(autoTools.Output(fixture, ImageAction.Translate, new ShotDocument(image), null), "截图翻译自动触发打开失败");
+            Pump(40);
+            var autoWin = app.Windows.OfType<TextToolWindow>().Single(w => w.Title == "YXRL 截图翻译");
+            var autoDst = All<TextBox>(autoWin).Single(b => AutomationProperties.GetName(b) == "译文");
+            var autoDeadline = DateTime.UtcNow.AddSeconds(45);
+            while (DateTime.UtcNow < autoDeadline && autoDst.Text.Length == 0)
+                Pump(80);
+            Check(autoStub.Calls == 1 && autoDst.Text.Contains("设计评审") &&
+                All<TextBlock>(autoWin).Any(t => t.Text.Contains("翻译完成")),
+                $"点击翻译识别完成后应自动翻译，实际请求次数={autoStub.Calls}，译文={autoDst.Text}");
+            autoWin.Close();
+            Pump(30);
+        }
+        finally
+        {
+            autoTools.Dispose();
+        }
 
         var shortcutSettings = new ShortcutSettingsPage();
         shortcutSettings.Load(store.Current, tools);
@@ -1262,5 +1302,18 @@ internal static class CaptureWindowsChecks
         for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
             foreach (var child in All<T>(VisualTreeHelper.GetChild(node, i)))
                 yield return child;
+    }
+
+    private sealed class AutoTranslateStub : HttpMessageHandler
+    {
+        public int Calls;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref Calls);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""["项目会议 14:30\nB 会议室 · 设计评审","en"]""", Encoding.UTF8, "application/json")
+            });
+        }
     }
 }

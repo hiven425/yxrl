@@ -222,8 +222,45 @@ internal readonly record struct ShotChord(ModifierKeys Mods, Key Key)
     }
 }
 
-internal sealed record TranslationOptions(string BaseUrl = "", string Model = "", string TargetLanguage = "简体中文")
+internal sealed record TranslationProviderInfo(string Id, string DisplayName, string Description);
+
+internal sealed record TranslationOptions
 {
+    public string BaseUrl { get; init; }
+    public string Model { get; init; }
+    public string TargetLanguage { get; init; }
+    public string Provider { get; init; }
+
+    [System.Text.Json.Serialization.JsonConstructor]
+    public TranslationOptions(
+        string BaseUrl = "",
+        string Model = "",
+        string TargetLanguage = "简体中文",
+        string Provider = "")
+    {
+        this.BaseUrl = BaseUrl;
+        this.Model = Model;
+        this.TargetLanguage = TargetLanguage;
+        this.Provider = Provider is null
+            ? null!
+            : string.IsNullOrWhiteSpace(Provider)
+                ? (!string.IsNullOrWhiteSpace(BaseUrl) || !string.IsNullOrWhiteSpace(Model) ? ProviderOpenAi : ProviderGoogle)
+                : Provider.Trim().ToLowerInvariant();
+    }
+
+    internal const string ProviderGoogle = "google";
+    internal const string ProviderBing = "bing";
+    internal const string ProviderMyMemory = "mymemory";
+    internal const string ProviderOpenAi = "openai";
+
+    internal static IReadOnlyList<TranslationProviderInfo> Providers { get; } = Array.AsReadOnly(new TranslationProviderInfo[]
+    {
+        new(ProviderGoogle, "Google 翻译（免费）", "免密钥直接使用，自动识别源语言并保留多行；若直连受限，可切换微软 Bing 翻译或检查系统代理。"),
+        new(ProviderBing, "微软 Bing 翻译（免费）", "免密钥直接使用，自动识别源语言并保留多行，通常无需额外代理即可直连。"),
+        new(ProviderMyMemory, "MyMemory（免费公开接口）", "免密钥公开 REST 接口，匿名每日限额约 5,000 字符，适合短句与轻量查词。"),
+        new(ProviderOpenAi, "自定义模型（OpenAI 兼容）", "兼容 OpenAI Chat Completions 接口，支持本机 Ollama 与各类大模型，API 密钥保存在 Windows 凭据管理器。")
+    });
+
     internal static IReadOnlyList<string> Languages { get; } = Array.AsReadOnly(new[]
     {
         "简体中文", "繁體中文", "英文", "日文", "韩文", "法文", "德文", "西班牙语", "欧洲葡萄牙语",
@@ -231,6 +268,98 @@ internal sealed record TranslationOptions(string BaseUrl = "", string Model = ""
     });
 
     internal const string ChatCompletionsPath = "/chat/completions";
+
+    internal string ResolvedProvider
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(Provider))
+                return Provider.Trim().ToLowerInvariant();
+            return !string.IsNullOrWhiteSpace(BaseUrl) || !string.IsNullOrWhiteSpace(Model)
+                ? ProviderOpenAi
+                : ProviderGoogle;
+        }
+    }
+
+    internal bool UsesCustomEndpoint => ResolvedProvider == ProviderOpenAi;
+
+    internal static TranslationProviderInfo ProviderInfo(string? id)
+    {
+        var key = (id ?? "").Trim().ToLowerInvariant();
+        foreach (var item in Providers)
+            if (item.Id == key)
+                return item;
+        return Providers[0];
+    }
+
+    internal static string ResolveLanguageCode(string target, string provider)
+    {
+        var raw = (target ?? "").Trim();
+        if (raw.Length == 0)
+            throw new FormatException("请选择目标语言。");
+
+        string normalized = raw.ToLowerInvariant();
+        string? canonical = normalized switch
+        {
+            "简体中文" or "中文" or "汉语" or "普通话" or "zh" or "zh-cn" or "zh-hans" or "chinese" or "simplified chinese" => "zh-CN",
+            "繁體中文" or "繁体中文" or "繁体" or "繁體" or "正体中文" or "正體中文" or "zh-tw" or "zh-hk" or "zh-hant" or "traditional chinese" => "zh-TW",
+            "英文" or "英语" or "english" or "en" or "en-us" or "en-gb" => "en",
+            "日文" or "日语" or "japanese" or "ja" or "jp" => "ja",
+            "韩文" or "韩语" or "朝鲜语" or "korean" or "ko" => "ko",
+            "法文" or "法语" or "french" or "fr" => "fr",
+            "德文" or "德语" or "german" or "de" => "de",
+            "西班牙语" or "西语" or "spanish" or "es" => "es",
+            "欧洲葡萄牙语" or "葡萄牙语" or "葡语" or "portuguese" or "pt-pt" => "pt-PT",
+            "巴西葡萄牙语" or "pt-br" => "pt-BR",
+            "pt" => "pt",
+            "印度尼西亚语" or "印尼语" or "indonesian" or "id" => "id",
+            "马来语" or "malay" or "ms" => "ms",
+            "意大利语" or "意语" or "italian" or "it" => "it",
+            "俄语" or "俄文" or "russian" or "ru" => "ru",
+            "泰语" or "泰文" or "thai" or "th" => "th",
+            "越南语" or "越语" or "vietnamese" or "vi" => "vi",
+            "阿拉伯语" or "arabic" or "ar" => "ar",
+            "土耳其语" or "turkish" or "tr" => "tr",
+            "荷兰语" or "dutch" or "nl" => "nl",
+            "波兰语" or "polish" or "pl" => "pl",
+            "瑞典语" or "swedish" or "sv" => "sv",
+            "乌克兰语" or "ukrainian" or "uk" => "uk",
+            "印地语" or "hindi" or "hi" => "hi",
+            "希腊语" or "greek" or "el" => "el",
+            "捷克语" or "czech" or "cs" => "cs",
+            "希伯来语" or "hebrew" or "he" => "he",
+            _ => IsIsoLanguageTag(raw) ? raw : null
+        };
+
+        if (canonical is null)
+            throw new FormatException($"免费翻译接口暂不支持目标语言「{raw}」，请从下拉列表选择或输入标准语言代码（如 en、ja、zh-CN）。");
+
+        if (provider == ProviderBing)
+        {
+            return canonical.ToLowerInvariant() switch
+            {
+                "zh-cn" or "zh" => "zh-Hans",
+                "zh-tw" or "zh-hk" => "zh-Hant",
+                "pt-pt" => "pt-pt",
+                "pt-br" => "pt",
+                _ => canonical
+            };
+        }
+
+        return canonical;
+    }
+
+    private static bool IsIsoLanguageTag(string value)
+    {
+        var parts = value.Split('-');
+        if (parts.Length is < 1 or > 2)
+            return false;
+        if (parts[0].Length is < 2 or > 3 || !parts[0].All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z'))
+            return false;
+        if (parts.Length == 2 && (parts[1].Length is < 2 or > 4 || !parts[1].All(char.IsAsciiLetterOrDigit)))
+            return false;
+        return true;
+    }
 
     public Uri? Endpoint()
     {
@@ -248,8 +377,12 @@ internal sealed record TranslationOptions(string BaseUrl = "", string Model = ""
 
     public void Validate()
     {
-        if (BaseUrl is null || Model is null || string.IsNullOrWhiteSpace(TargetLanguage))
+        if (BaseUrl is null || Model is null || Provider is null || string.IsNullOrWhiteSpace(TargetLanguage))
             throw new FormatException("翻译设置或目标语言无效。");
-        _ = Endpoint();
+        var resolved = ResolvedProvider;
+        if (resolved is not (ProviderGoogle or ProviderBing or ProviderMyMemory or ProviderOpenAi))
+            throw new FormatException($"不支持的翻译服务：{Provider}");
+        if (UsesCustomEndpoint)
+            _ = Endpoint();
     }
 }

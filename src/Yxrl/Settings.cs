@@ -157,6 +157,7 @@ internal sealed class SettingsStore(string directory, LoginStartup? startup = nu
         capture["recording"] = JsonSerializer.SerializeToNode(next.Capture.Recording, Json);
         capture["longShot"] = JsonSerializer.SerializeToNode(next.Capture.LongShot, Json);
         var translation = Section("translation");
+        translation["provider"] = next.Translation.ResolvedProvider;
         translation["baseUrl"] = next.Translation.BaseUrl;
         translation["model"] = next.Translation.Model;
         translation["targetLanguage"] = next.Translation.TargetLanguage;

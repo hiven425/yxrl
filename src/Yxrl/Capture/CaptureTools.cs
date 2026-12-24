@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.IO;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -25,17 +26,18 @@ internal sealed class CaptureTools : IDisposable
     private string RecordingsFolder => Path.Combine(settings.DirectoryPath, "RecordingRecovery");
     public ShotHotkeys Hotkeys { get; }
     public OcrReader Ocr { get; }
-    public TranslationService Translator { get; } = new();
+    public TranslationService Translator { get; }
     public CaptureOptions Options => settings.Current.Capture;
     public TranslationOptions Translation => settings.Current.Translation;
     public Action OpenSettings { get; }
     public int SelectionHistoryCount => selectionHistory.Count;
     public bool HasClosedPins => closedPins.Count > 0;
 
-    internal CaptureTools(SettingsStore settings, Action openSettings)
+    internal CaptureTools(SettingsStore settings, Action openSettings, HttpMessageHandler? translationHandler = null)
     {
         this.settings = settings;
         OpenSettings = openSettings;
+        Translator = new(translationHandler);
         Ocr = new(settings.DirectoryPath);
         recognitionModels = new(settings.DirectoryPath);
         Hotkeys = new(Invoke);
@@ -446,7 +448,7 @@ internal sealed class CaptureTools : IDisposable
         bool rebind = next.Capture != old || Hotkeys.Errors.Count > 0;
         Uri? endpoint = null;
         string? previous = null;
-        if (editedSecret is not null)
+        if (next.Translation.UsesCustomEndpoint && editedSecret is not null)
         {
             endpoint = next.Translation.Endpoint() ?? throw new FormatException("保存密钥前请填写 API 地址和模型名。");
             previous = TranslationCredential.Read(endpoint);
